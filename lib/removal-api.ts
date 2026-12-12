@@ -1,6 +1,6 @@
 import { getApiErrorMessage } from './api-error.ts';
 
-const API_BASE_URL = 'http://ec2-18-211-58-135.compute-1.amazonaws.com:8081';
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://ec2-18-211-58-135.compute-1.amazonaws.com:8081';
 
 export async function removeRecord(token: string, endpoint: string, options: {
   method?: 'DELETE' | 'POST';

@@ -34,6 +34,17 @@ export function validCoordinates(lat: unknown, lng: unknown): boolean {
   return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a) <= 90 && Math.abs(b) <= 180 && !(a === 0 && b === 0);
 }
 
+export function employeeHomeMarker(employee: {
+  id: number; name: string; houseLatitude?: number | null; houseLongitude?: number | null;
+}): LocationMarker | null {
+  if (!validCoordinates(employee.houseLatitude, employee.houseLongitude)) return null;
+  return {
+    id: `house-${employee.id}`, employeeId: employee.id, name: `${employee.name} · Home`,
+    type: 'house', lat: Number(employee.houseLatitude), lng: Number(employee.houseLongitude),
+    subtitle: 'Saved home location',
+  };
+}
+
 // The API supplies Indian local date/time without an offset. Do not let the
 // viewing device's timezone move a GPS update into another day.
 export function locationTimestamp(date?: string | null, time?: string | null): number | null {

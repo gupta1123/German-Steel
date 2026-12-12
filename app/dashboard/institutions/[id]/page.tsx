@@ -1,6 +1,5 @@
 'use client';
 
-import { RecordFileManager } from '@/components/record-file-manager';
 import { useAdminRemovalAccess } from '@/components/admin-removal-action';
 import { useRemovalConfirmation } from '@/components/removal-confirmation-provider';
 import { AdminRemovalAction } from '@/components/admin-removal-action';
@@ -1104,7 +1103,7 @@ export default function InstitutionDetailPage() {
                         <div className="flex shrink-0 items-center gap-0.5">
                           <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-foreground" onClick={() => openDocEdit(doc)} aria-label={`Edit dates for ${doc.fileName}`} title="Edit approval/expiry dates"><Edit3 className="h-3.5 w-3.5" /></Button>
                           <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-foreground" disabled={!doc.fileAttached} onClick={() => void openDocumentFile(doc, 'view')} aria-label={`View ${doc.fileName}`} title="View"><Eye className="h-3.5 w-3.5" /></Button>
-                          <RecordFileManager parentType="DOCUMENT_DEPOSITORY" parentId={doc.id} onFilesChanged={load} /><AdminRemovalAction endpoint={`/api/common/documents/${doc.id}`} name={doc.fileName} description="Archive this document. Accepted approval evidence is protected." onRemoved={load} />
+                          <AdminRemovalAction endpoint={`/api/common/documents/${doc.id}`} name={doc.fileName} description="Move this document to Archived in Documents. The stored file and version history are kept. Accepted approval evidence is protected." onRemoved={load} />
                           <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-foreground" disabled={!doc.fileAttached} onClick={() => void openDocumentFile(doc, 'download')} aria-label={`Download ${doc.fileName}`} title="Download"><Download className="h-3.5 w-3.5" /></Button>
                         </div>
                       </li>

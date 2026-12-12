@@ -38,12 +38,15 @@ export type CommonVisitRow = {
   actualCheckinAt: string | null;
   actualCheckoutAt: string | null;
   purpose: string;
+  purposeCode?: string | null;
+  purposeText?: string | null;
   description?: string | null;
   outcome: VisitOutcome | null;
   discussionSummary: string | null;
   nextActionText: string | null;
   nextActionDate: string | null;
   // Legacy compatibility fields may also be present
+  employeeId?: number;
   storeName?: string;
   employeeName?: string;
   visit_date?: string;
@@ -80,6 +83,15 @@ export interface CommonVisitsPage {
   last: boolean;
   empty: boolean;
 }
+
+export const hasVisitTime = (value?: string | null): boolean => {
+  if (value === null || value === undefined) {
+    return false;
+  }
+
+  const normalized = String(value).trim().toLowerCase();
+  return normalized !== "" && normalized !== "null" && normalized !== "undefined" && normalized !== "-";
+};
 
 export type VisitClientKind = 'RETAIL' | 'INSTITUTION' | 'PROJECT' | 'UNKNOWN';
 

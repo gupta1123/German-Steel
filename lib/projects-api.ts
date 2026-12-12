@@ -522,6 +522,7 @@ const normalizeDocument = (value: unknown): ProjectDocument | null => {
   const item = recordOf(value); if (!item) return null;
   const id = numberOf(item.id, item.documentId, nested(item, 'document')?.id); if (id == null) return null;
   const doc = nested(item, 'document', 'data') ?? item;
+  if (item.active === false || doc.active === false) return null;
   return {
     id,
     documentType: stringOf(item.documentType, item.type, doc?.documentType) || '—',

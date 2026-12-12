@@ -47,8 +47,8 @@ export default function DashboardSegmentLayout({ children }: { children: ReactNo
       subheading: "Track and manage customer complaints"
     },
     "/dashboard/pricing": {
-      heading: "Pricing",
-      subheading: "Manage product and service pricing"
+      heading: "Pricing report",
+      subheading: "Compare competitor prices by brand, city and field officer"
     },
     "/dashboard/reports": {
       heading: "Reports",
@@ -207,7 +207,7 @@ export default function DashboardSegmentLayout({ children }: { children: ReactNo
         backHref={headerOverride ? undefined : basePage.backHref}
         onBack={headerOverride?.onBack}
       >
-        <div className="mb-3 flex justify-end"><AdminRemovalHistory /></div>
+        {pathname !== "/dashboard/pricing" && <div className="mb-3 flex justify-end"><AdminRemovalHistory /></div>}
         {children}
       </DashboardLayout>
     </DashboardHeaderOverrideProvider>

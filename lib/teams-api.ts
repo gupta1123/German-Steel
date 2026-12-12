@@ -2,7 +2,7 @@ import { getApiErrorMessage } from './api-error.ts';
 import { toTitleCase } from './utils.ts';
 import { isAdminEmployee } from './employee-role.ts';
 
-const TEAMS_API_BASE_URL = 'http://ec2-18-211-58-135.compute-1.amazonaws.com:8081';
+const TEAMS_API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://ec2-18-211-58-135.compute-1.amazonaws.com:8081';
 const PAGE_SIZE = 500;
 
 type EmployeeUpdatePayload = Record<string, unknown>;
@@ -308,13 +308,13 @@ const normalizeTeam = (value: unknown): CrmTeam | null => {
 export const teamsApi = {
   async getRegions(token: string): Promise<TeamRegion[]> {
     const values = await fetchAllPages(
-      (page) => `/api/common/regions?page=${page}&size=${PAGE_SIZE}`,
+      (page) => `/api/common/regions?page=${page}&size=50`,
       token,
     );
     return values.flatMap((value) => {
       const item = recordOf(value);
       const id = numberOf(item?.id, item?.regionId);
-      if (id == null) return [];
+      if (id == null || !Number.isSafeInteger(id) || id <= 0) return [];
       return [{
         id,
         code: stringOf(item?.code, item?.regionCode),

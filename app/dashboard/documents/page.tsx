@@ -1,6 +1,5 @@
 'use client';
 
-import { RecordFileManager } from '@/components/record-file-manager';
 import { AdminRemovalAction } from '@/components/admin-removal-action';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -42,27 +41,30 @@ export default function DocumentsPage() {
   const [query, setQuery] = useState('');
   const [parentType, setParentType] = useState('ALL');
   const [documentType, setDocumentType] = useState('ALL');
+  const [archived, setArchived] = useState(false);
   const [attachment, setAttachment] = useState('ATTACHED');
   const [page, setPage] = useState(0);
   const pageSize = 10;
   const [totalElements, setTotalElements] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
+  const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<DocumentRow | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [fileLoading, setFileLoading] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     if (!token) return;
     setLoading(true);
     try {
-      const params = new URLSearchParams({ page: String(page), size: String(pageSize) });
+      const params = new URLSearchParams({ page: String(page), size: String(pageSize), active: String(!archived) });
       if (parentType !== 'ALL') params.set('parentType', parentType);
       if (documentType !== 'ALL') params.set('documentType', documentType);
       if (attachment !== 'ALL') params.set('fileAttached', String(attachment === 'ATTACHED'));
-      const response = await fetch(`${API_BASE}/api/common/documents?${params}`, { headers: { Authorization: `Bearer ${token}` } });
+      const response = await fetch(`${API_BASE}/api/common/documents?${params}`, { signal, headers: { Authorization: `Bearer ${token}` } });
       if (!response.ok) throw new Error(await response.text());
       const body = await response.json();
+      if (signal?.aborted) return;
       setDocuments((Array.isArray(body.content) ? body.content : []).map((row: unknown) => {
         const record = row as Record<string, unknown>;
         return { ...(row as object), approvalDate: stringOf(record.approvalDate), expiryDate: stringOf(record.expiryDate) } as DocumentRow;
@@ -70,20 +72,24 @@ export default function DocumentsPage() {
       setTotalElements(Number(body.totalElements || 0));
       setTotalPages(Math.max(1, Number(body.totalPages || 1)));
     } catch (error) {
+      if (signal?.aborted) return;
       toast.error(getErrorMessage(error, 'Unable to load documents.'));
       setDocuments([]); setTotalElements(0); setTotalPages(1);
-    } finally { setLoading(false); }
-  }, [token, page, parentType, documentType, attachment]);
+    } finally { if (!signal?.aborted) setLoading(false); }
+  }, [token, page, parentType, documentType, attachment, archived]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
+  }, [load, refresh]);
   useEffect(() => { setPage(0); }, [parentType, documentType, attachment]);
   useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl); }, [previewUrl]);
 
   const visibleDocuments = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    if (!needle) return documents;
-    return documents.filter((document) => `${document.fileName} ${document.documentType} ${document.parentName || ''} ${document.uploadedByEmployeeName || ''}`.toLowerCase().includes(needle));
-  }, [documents, query]);
+    return documents.filter(document => (document.active ?? !archived) === !archived).filter((document) => `${document.fileName} ${document.documentType} ${document.parentName || ''} ${document.uploadedByEmployeeName || ''}`.toLowerCase().includes(needle));
+  }, [documents, query, archived]);
 
   const getFile = async (document: DocumentRow) => {
     if (!token || !document.fileAttached) throw new Error('No file is attached to this document.');
@@ -118,6 +124,19 @@ export default function DocumentsPage() {
 
   return (
     <div className="mx-auto w-full max-w-none space-y-4 py-4">
+      <div className="flex flex-wrap items-center gap-2">
+        {[false, true].map(value => (
+          <Button key={String(value)} size="sm" variant={archived === value ? 'default' : 'outline'} aria-pressed={archived === value}
+            onClick={() => {
+              if (value === archived) return;
+              setArchived(value); setDocuments([]); setPage(0); setQuery('');
+              setAttachment(value ? 'ALL' : 'ATTACHED');
+            }}>
+            {value ? 'Archived' : 'Active'}
+          </Button>
+        ))}
+        {archived && <p className="text-xs text-muted-foreground">Archived versions and their files are retained for reference.</p>}
+      </div>
       <div className="flex flex-col gap-3 border-b pb-4 xl:flex-row xl:items-center">
         <div className="relative min-w-0 flex-1"><Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" /><Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search this page by file, parent, type, or uploader" className="h-9 pl-8 text-xs" /></div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 xl:w-[650px]">
@@ -137,7 +156,7 @@ export default function DocumentsPage() {
               <TableCell><div className="truncate font-medium" title={document.parentName || undefined}>{href ? <Link href={href} className="hover:underline">{document.parentName || `${humanize(document.parentType)} #${document.parentId}`}</Link> : document.parentName || `${humanize(document.parentType)} #${document.parentId}`}</div><p className="text-[11px] text-muted-foreground">{humanize(document.parentType)} · #{document.parentId}</p></TableCell>
               <TableCell>v{document.versionNumber || 1}<div className="mt-1 flex flex-wrap gap-1"><Badge variant={document.fileAttached ? 'default' : 'outline'} className="text-[10px]">{document.fileAttached ? 'Attached' : 'Missing'}</Badge>{isExpired(document.expiryDate) && <Badge variant="destructive" className="text-[10px]">Expired</Badge>}</div></TableCell>
               <TableCell><p>{document.uploadedAt ? new Date(document.uploadedAt).toLocaleDateString('en-IN', { dateStyle: 'medium' }) : '—'}</p><p className="truncate text-[11px] text-muted-foreground">{document.uploadedByEmployeeName || 'Unknown uploader'}</p></TableCell>
-              <TableCell><div className="flex justify-end gap-1"><Button size="icon" variant="ghost" className="h-8 w-8" disabled={!document.fileAttached || fileLoading} onClick={() => void view(document)} title="Preview"><Eye className="h-4 w-4" /></Button><Button size="icon" variant="ghost" className="h-8 w-8" disabled={!document.fileAttached || fileLoading} onClick={() => void download(document)} title="Download"><Download className="h-4 w-4" /></Button><AdminRemovalAction endpoint={`/api/common/documents/${document.id}`} name={document.fileName} description="Archive this document while keeping its history. Documents used as accepted approval evidence cannot be archived." onRemoved={() => { if (page > 0) setPage(0); else return load(); }} /></div></TableCell>
+              <TableCell><div className="flex justify-end gap-1"><Button size="icon" variant="ghost" className="h-8 w-8" disabled={!document.fileAttached || fileLoading} onClick={() => void view(document)} title="Preview"><Eye className="h-4 w-4" /></Button><Button size="icon" variant="ghost" className="h-8 w-8" disabled={!document.fileAttached || fileLoading} onClick={() => void download(document)} title="Download"><Download className="h-4 w-4" /></Button>{!archived && document.active !== false && <AdminRemovalAction endpoint={`/api/common/documents/${document.id}`} name={document.fileName} description="Move this document to Archived. Its file and version history will be kept. Documents used as accepted approval evidence cannot be archived." onRemoved={() => { setPage(0); setRefresh(value => value + 1); }} />}</div></TableCell>
             </TableRow>;
           })}</TableBody>
         </Table>
@@ -146,7 +165,7 @@ export default function DocumentsPage() {
         <span className="text-xs text-muted-foreground">10 rows per page</span>
         <div className="flex items-center gap-2"><Button variant="outline" size="sm" className="h-8" onClick={() => setPage((current) => Math.max(0, current - 1))} disabled={page === 0 || loading}><ChevronLeft className="h-4 w-4" />Previous</Button><span className="text-xs text-muted-foreground">Page {page + 1} of {totalPages}</span><Button variant="outline" size="sm" className="h-8" onClick={() => setPage((current) => current + 1)} disabled={page + 1 >= totalPages || loading}>Next<ChevronRight className="h-4 w-4" /></Button></div>
       </div>
-      <Dialog open={!!selected} onOpenChange={(open) => { if (!open) { setSelected(null); setPreviewUrl(null); } }}><DialogContent className="max-w-4xl"><DialogHeader><DialogTitle className="truncate pr-8">{selected?.fileName}</DialogTitle>{selected && (selected.approvalDate || selected.expiryDate) && <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground"><span>Approved: {formatDay(selected.approvalDate) ?? '—'}</span><span className={isExpired(selected.expiryDate) ? 'font-medium text-destructive' : undefined}>Expires: {formatDay(selected.expiryDate) ?? '—'}</span>{isExpired(selected.expiryDate) && <Badge variant="destructive" className="text-[10px]">Expired</Badge>}</p>}</DialogHeader>{selected && <RecordFileManager parentType="DOCUMENT_DEPOSITORY" parentId={selected.id} onFilesChanged={async () => { setSelected(null); setPreviewUrl(null); await load(); }} />}{selected && !selected.fileAttached ? <p className="py-8 text-center text-sm text-muted-foreground">The document record exists, but no file is attached.</p> : fileLoading ? <div className="flex h-[55vh] items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div> : previewUrl ? <iframe src={previewUrl} className="h-[65vh] w-full rounded-lg border" title={selected?.fileName} /> : <p className="py-8 text-center text-sm text-muted-foreground">Preview unavailable.</p>}</DialogContent></Dialog>
+      <Dialog open={!!selected} onOpenChange={(open) => { if (!open) { setSelected(null); setPreviewUrl(null); } }}><DialogContent className="max-w-4xl"><DialogHeader><DialogTitle className="truncate pr-8">{selected?.fileName}</DialogTitle>{selected && (selected.approvalDate || selected.expiryDate) && <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground"><span>Approved: {formatDay(selected.approvalDate) ?? '—'}</span><span className={isExpired(selected.expiryDate) ? 'font-medium text-destructive' : undefined}>Expires: {formatDay(selected.expiryDate) ?? '—'}</span>{isExpired(selected.expiryDate) && <Badge variant="destructive" className="text-[10px]">Expired</Badge>}</p>}</DialogHeader>{selected && !selected.fileAttached ? <p className="py-8 text-center text-sm text-muted-foreground">The document record exists, but no file is attached.</p> : fileLoading ? <div className="flex h-[55vh] items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div> : previewUrl ? <iframe src={previewUrl} className="h-[65vh] w-full rounded-lg border" title={selected?.fileName} /> : <p className="py-8 text-center text-sm text-muted-foreground">Preview unavailable.</p>}</DialogContent></Dialog>
     </div>
   );
 }

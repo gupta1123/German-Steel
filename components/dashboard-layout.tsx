@@ -31,7 +31,7 @@ import Topbar from "@/components/topbar";
 import { useRouter } from "next/navigation";
 import { CircleUser } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
-import { CurrentUserDto, hasManagerPrivileges, normalizeRoleValue } from "@/lib/auth";
+import { canManageEmployeeAssignments, CurrentUserDto, hasManagerPrivileges, normalizeRoleValue } from "@/lib/auth";
 import MobileBottomNav from "@/components/mobile-bottom-nav";
 import BrandLogo from "@/components/brand-logo";
 import { useNavigationGuard } from "@/components/unsaved-changes-provider";
@@ -175,6 +175,7 @@ export default function DashboardLayout({
 
   useEffect(() => {
     if (!isManager) return;
+    if (/^\/dashboard\/employees\/\d+\/edit$/.test(pathname) && canManageEmployeeAssignments(userRole, currentUser)) return;
 
     const isAllowedManagerPath = managerAllowedPages.some((allowedPath) => {
       if (allowedPath === "/dashboard") {
@@ -186,7 +187,7 @@ export default function DashboardLayout({
     if (!isAllowedManagerPath) {
       router.replace("/dashboard");
     }
-  }, [isManager, pathname, router]);
+  }, [isManager, pathname, router, userRole, currentUser]);
 
   const isActive = (path: string) => {
     if (path === "/dashboard") {

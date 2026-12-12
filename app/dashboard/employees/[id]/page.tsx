@@ -10,7 +10,6 @@ import { visitsApi, type CommonVisitRow } from "@/lib/visits-api";
 import { attendanceApi } from "@/lib/attendance-api";
 import { expensesApi, type ExpenseRow } from "@/lib/expenses-api";
 
-type RegionItem = { id: number; name: string };
 
 export default function EmployeeDetail() {
   const params = useParams();
@@ -46,9 +45,7 @@ export default function EmployeeDetail() {
         setEmployee(data);
 
         // Resolve manager / team / region names from already-documented endpoints (frontend-only join)
-        const regionIds: number[] = Array.isArray(data.updatePayload.regionIds)
-          ? (data.updatePayload.regionIds as number[])
-          : [];
+        const regionIds = data.regionIds;
 
         try {
           if (data.managerId != null) {
@@ -75,22 +72,14 @@ export default function EmployeeDetail() {
 
         try {
           if (regionIds.length > 0) {
-            const res = await fetch(
-              `${process.env.NEXT_PUBLIC_API_BASE_URL || "http://ec2-18-211-58-135.compute-1.amazonaws.com:8081"}/api/common/regions?page=0&size=100`,
-              { headers: { Authorization: `Bearer ${token}`, Accept: "application/json" } },
-            );
-            if (!res.ok) throw new Error(`Regions failed (${res.status})`);
-            const body: unknown = await res.json();
-            const items: RegionItem[] = Array.isArray(body)
-              ? (body as RegionItem[])
-              : (((body as { content?: unknown }).content ?? []) as RegionItem[]);
+            const items = await teamsApi.getRegions(token);
             const byId = new Map(items.map((r) => [r.id, r.name]));
             setRegionNames(regionIds.map((id: number) => byId.get(id) ?? `Region #${id}`));
           } else {
             setRegionNames([]);
           }
         } catch {
-          setRegionNames([]);
+          setRegionNames(regionIds.map(id => `Region #${id}`));
         }
       } catch (err) {
         console.error("Error fetching employee data:", err);

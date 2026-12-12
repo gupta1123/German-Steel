@@ -45,7 +45,9 @@ import { DateRangeError, isDateRangeInvalid } from '@/components/date-range-erro
 import { SearchableSelect } from '@/components/ui/searchable-select2';
 import { formatCityLabel } from '@/lib/city-options';
 import { reportsApi } from '@/lib/reports-api';
-import { visitsApi } from '@/lib/visits-api';
+import { AttendanceExport } from '@/components/attendance-export';
+import { VisitExportButton } from '@/components/visit-export';
+import { visitsApi, type CommonVisitRow } from '@/lib/visits-api';
 import { buildVisitReport, loadVisitReportRows, VISIT_REPORT_CATEGORIES as CUSTOMER_CATEGORIES, type VisitReportCategory, type VisitReportDetail } from '@/lib/visit-report';
 
 interface AttendanceStats {
@@ -152,7 +154,7 @@ const ReportsPage: React.FC = () => {
     const [reportSummary, setReportSummary] = useState<ReportSummaryData | null>(null);
 
     const [reportVisits, setReportVisits] = useState<VisitReportDetail[]>([]);
-    const [reportContext, setReportContext] = useState<{ employeeName: string; from: string; to: string } | null>(null);
+    const [reportContext, setReportContext] = useState<{ employeeName: string; from: string; to: string; rows: CommonVisitRow[]; employee: Employee } | null>(null);
     const [selectedCustomerTypeForDetails, setSelectedCustomerTypeForDetails] = useState<VisitReportCategory | null>(null);
     const visitDetails = useMemo(() => reportVisits.filter(visit => visit.category === selectedCustomerTypeForDetails), [reportVisits, selectedCustomerTypeForDetails]);
 
@@ -224,7 +226,8 @@ const ReportsPage: React.FC = () => {
     }, [rangeSelect]);
 
     const handleGenerateReport = async () => {
-        if (dateRangeInvalid || !selectedEmployeeId || !startDate || !endDate) {
+        const employee = fieldOfficers.find(officer => String(officer.id) === selectedEmployeeId);
+        if (dateRangeInvalid || !employee || !startDate || !endDate) {
             return;
         }
         // Prevent duplicate in-flight report generation
@@ -260,7 +263,7 @@ const ReportsPage: React.FC = () => {
             const { categorizedVisits, details } = buildVisitReport(visitsContent);
             setReportSummary({ ...data, categorizedVisits });
             setReportVisits(details);
-            setReportContext({ employeeName: selectedEmployeeName, from: startDate, to: endDate });
+            setReportContext({ employeeName: selectedEmployeeName, from: startDate, to: endDate, rows: visitsContent, employee });
             setShowReport(true);
         } catch (err) {
             if ((err as Error).name === 'AbortError') {
@@ -307,6 +310,7 @@ const ReportsPage: React.FC = () => {
 
   return (
     <div className="min-w-0 space-y-5 overflow-visible">
+      <div className="flex justify-end"><VisitExportButton /></div>
       <Tabs defaultValue="fieldOfficerReport" className="w-full min-w-0">
         <div className="mb-4 overflow-x-auto rounded-lg border bg-card p-1 shadow-sm">
           <TabsList className="flex h-9 w-max min-w-full justify-start gap-1 bg-transparent p-0">
@@ -471,7 +475,17 @@ const ReportsPage: React.FC = () => {
                     {showReport && reportSummary && !reportLoading && !reportError && (
                         <section className="border-y bg-card/30">
                             <div className="border-b px-1 py-3">
-                                <h3 className="text-sm font-semibold text-foreground">Report summary</h3>
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <h3 className="text-sm font-semibold text-foreground">Report summary</h3>
+                                    {reportContext && <div className="flex flex-wrap items-center gap-2">
+                                      <AttendanceExport employees={[reportContext.employee]} from={reportContext.from} to={reportContext.to} defaultRange />
+                                      <VisitExportButton report={{
+                                        description: `${reportContext.employeeName} · ${reportContext.from} to ${reportContext.to}. Choose the columns for this field officer's visits.`,
+                                        load: async () => reportContext.rows,
+                                        employeeName: () => reportContext.employeeName,
+                                      }} />
+                                    </div>}
+                                </div>
                                 <p className="mt-0.5 text-xs text-muted-foreground">Visits and attendance for the selected period. Choose a customer type to inspect its visits.</p>
                             </div>
                             <div className="grid lg:grid-cols-[.8fr_1.15fr_2.1fr]">

@@ -8,15 +8,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { AttendanceExport } from "@/components/attendance-export";
+import { inBatches, type AttendanceEmployee } from "@/lib/attendance-export";
 import EmployeeAttendanceCard from "@/components/employee-attendance-card";
 import VisitDetailsModal from "@/components/visit-details-modal";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select2";
 import { attendanceApi, type AttendanceLog } from "@/lib/attendance-api";
 import { approvalsApi, type ApprovalRequest } from "@/lib/approvals-api";
-import { applyApprovedAttendanceRequests, approvalOrder } from "@/lib/attendance-display";
+import { applyApprovedAttendanceRequests, approvalOrder, calendarStatus, isApprovedCorrection } from "@/lib/attendance-display";
 import { teamsApi } from "@/lib/teams-api";
 import { useAuth } from "@/components/auth-provider";
-import { getEmployeeRoleCategory, getEmployeeRoleLabel, isAdminEmployeeRole } from "@/lib/employee-role";
+import { getEmployeeRoleCategory, getEmployeeRoleLabel } from "@/lib/employee-role";
 
 interface AttendanceData {
   id: number;
@@ -30,16 +32,6 @@ interface AttendanceData {
   marked?: boolean | null;
   defaultRuleApplied?: boolean | null;
   vehicleType?: string | null;
-}
-
-interface Employee {
-  id: number;
-  firstName: string;
-  lastName: string;
-  employeeId: string;
-  department: string;
-  position: string;
-  role: string;
 }
 
 const years = Array.from({ length: 27 }, (_, index) => 2024 + index);
@@ -60,7 +52,7 @@ const months = [
 
 export default function AttendancePage() {
   const [attendanceData, setAttendanceData] = useState<AttendanceData[]>([]);
-  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [employees, setEmployees] = useState<AttendanceEmployee[]>([]);
   const [selectedYear, setSelectedYear] = useState<number>(new Date().getFullYear());
   const [selectedMonth, setSelectedMonth] = useState<number>(new Date().getMonth());
   const [noDataMessage, setNoDataMessage] = useState<string>("");
@@ -131,23 +123,25 @@ export default function AttendancePage() {
   const { token: authToken } = useAuth();
   const token = authToken ?? (typeof window !== 'undefined' ? localStorage.getItem('authToken') : null);
 
+  const [directoryError, setDirectoryError] = useState(false);
   const fetchEmployees = useCallback(async () => {
     if (!token) {
       return;
     }
 
     try {
-      // Use paginated employees endpoint per guide: GET /api/common/employees?active=true&page=0&size=50
-      const page = await teamsApi.getEmployeesPage(token, { active: true, page: 0, size: 50 });
-      const data = page.content as unknown as Employee[];
-      setEmployees(data.filter((employee) => !isAdminEmployeeRole(employee.role)));
+      setDirectoryError(false);
+      const data = await teamsApi.getEmployees(token, { active: true, excludeAdmins: true });
+      setEmployees(data.filter(employee => employee.active));
     } catch (error) {
+      setEmployees([]);
+      setDirectoryError(true);
       console.error("Error fetching employees:", error);
     }
   }, [token]);
 
   // Keep employees in a ref to avoid making attendance fetch callback unstable
-  const employeesRef = useRef<Employee[]>([]);
+  const employeesRef = useRef<AttendanceEmployee[]>([]);
   useEffect(() => { employeesRef.current = employees; }, [employees]);
 
   // Day-case lookup: logs in ref (no extra fetch), requests cached per employee (lazy, frontend-only)
@@ -181,28 +175,27 @@ export default function AttendancePage() {
       let allLogs: AttendanceData[] = [];
       let correctionsUnavailable = false;
       if (targetEmployees.length > 0) {
-        const results = await Promise.all(
-          targetEmployees.map(async (emp) => {
+        const results = await inBatches(targetEmployees, async (emp) => {
+          if (requestId !== attendanceRequestIdRef.current) return [];
+          try {
+            const page = await attendanceApi.getByEmployee(token, emp.id, startDate, endDate, 0, 50);
+            const requests: ApprovalRequest[] = [];
             try {
-              const page = await attendanceApi.getByEmployee(token, emp.id, startDate, endDate, 0, 50);
-              const requests: ApprovalRequest[] = [];
-              try {
-                for (let index = 0; ; index += 1) {
-                  const requestPage = await approvalsApi.getRequestsByEmployee(token, emp.id, index, 100);
-                  requests.push(...requestPage.content.filter((request) => request.employeeId === emp.id));
-                  if (requestPage.last || !requestPage.content.length) break;
-                }
-              } catch {
-                correctionsUnavailable = true;
+              for (let index = 0; ; index += 1) {
+                const requestPage = await approvalsApi.getRequestsByEmployee(token, emp.id, index, 100);
+                requests.push(...requestPage.content.filter((request) => request.employeeId === emp.id));
+                if (requestPage.last || !requestPage.content.length) break;
               }
-              requestsCacheRef.current.set(emp.id, requests);
-              const inMonth = requests.filter((request) => dateKeyOf(request.logDate) >= startDate && dateKeyOf(request.logDate) <= endDate);
-              return applyApprovedAttendanceRequests(page.content, inMonth) as unknown as AttendanceData[];
             } catch {
-              return [];
+              correctionsUnavailable = true;
             }
-          })
-        );
+            requestsCacheRef.current.set(emp.id, requests);
+            const inMonth = requests.filter((request) => dateKeyOf(request.logDate) >= startDate && dateKeyOf(request.logDate) <= endDate);
+            return applyApprovedAttendanceRequests(page.content, inMonth) as unknown as AttendanceData[];
+          } catch {
+            return [];
+          }
+        });
         // Ignore stale response if a newer request started
         if (requestId !== attendanceRequestIdRef.current) return;
         allLogs = results.flat();
@@ -227,21 +220,7 @@ export default function AttendancePage() {
       const modifiedData = allLogs.map((item: unknown) => {
         const rec = item as Record<string, unknown>;
         const originalStatus = typeof rec.attendanceStatus === "string" ? rec.attendanceStatus as string : "";
-        const normalizedOriginal = originalStatus.trim().toLowerCase().replaceAll('_', ' ');
-        let normalizedStatus = originalStatus;
-        if (normalizedOriginal === "present") {
-          normalizedStatus = "absent";
-        } else if (normalizedOriginal === "full day") {
-          normalizedStatus = "full day";
-        } else if (normalizedOriginal === "absent") {
-          normalizedStatus = "absent";
-        } else if (normalizedOriginal === "half day") {
-          normalizedStatus = "half day";
-        } else if (["paid leave", "leave", "week off", "holiday"].includes(normalizedOriginal)) {
-          normalizedStatus = "paid";
-        } else if (normalizedOriginal === "activity") {
-          normalizedStatus = "activity";
-        }
+        const normalizedStatus = calendarStatus(originalStatus);
         const safeCheckinDate =
           (typeof rec.checkinDate === "string" && rec.checkinDate.trim() ? (rec.checkinDate as string) : null) ??
           (typeof rec.attendanceDate === "string" && (rec.attendanceDate as string).trim() ? (rec.attendanceDate as string) : null) ??
@@ -316,7 +295,7 @@ export default function AttendancePage() {
             requestsCacheRef.current.set(assignedEmployeeId, cached);
           }
           const dayRequests = cached.filter((r) => dateKeyOf(r.logDate) === date).sort(approvalOrder).reverse();
-          const dayRequest = dayRequests.find((r) => r.status.toUpperCase() === 'APPROVED' && ['FULL_DAY', 'HALF_DAY'].includes(r.requestedStatus.toUpperCase())) ?? dayRequests[0] ?? null;
+          const dayRequest = dayRequests.find(isApprovedCorrection) ?? dayRequests[0] ?? null;
           setSelectedDayRequest(dayRequest);
         } catch {
           // 403 for scoped roles or missing contract — visits modal still opens with log case only
@@ -375,9 +354,11 @@ export default function AttendancePage() {
       return nameA.localeCompare(nameB);
     }), [employees, selectedEmployeeId, selectedRoleFilter]);
 
+  const month = `${selectedYear}-${String(selectedMonth + 1).padStart(2, '0')}`;
+  const lastDay = new Date(selectedYear, selectedMonth + 1, 0).getDate();
   return (
     <div className="container mx-auto px-4 py-4 sm:px-6">
-      <section aria-label="Attendance filters and legend" className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center">
+      <section aria-label="Attendance filters and legend" className="mb-4 flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center">
         <div className="grid w-full grid-cols-2 gap-2 sm:w-auto sm:grid-cols-[120px_150px_170px_minmax(180px,240px)]">
           <div>
             <SearchableSelect
@@ -442,6 +423,8 @@ export default function AttendancePage() {
           </div>
         </div>
 
+        <AttendanceExport employees={filteredEmployees} from={`${month}-01`} to={`${month}-${lastDay}`}
+          roleLabel={selectedRoleFilter === 'field-officer' ? 'Field Officer' : selectedRoleFilter === 'regional-manager' ? 'Supervisor' : 'All roles'} />
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 lg:ml-auto lg:justify-end">
           <p className="mr-1 text-xs font-semibold text-foreground">Legend</p>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -469,7 +452,9 @@ export default function AttendancePage() {
       {correctionWarning && !isLoading && <p role="alert" className="mb-4 text-sm text-amber-800 dark:text-amber-300">{correctionWarning}</p>}
 
       <div className="space-y-4">
-        {isLoading ? (
+        {directoryError ? (
+          <p role="alert" className="text-sm text-destructive">Unable to load employees. <button className="underline" onClick={fetchEmployees}>Retry</button></p>
+        ) : isLoading ? (
           Array.from({ length: 5 }).map((_, index) => (
             <div key={index} className="h-48 bg-gray-200 animate-pulse rounded-lg"></div>
           ))

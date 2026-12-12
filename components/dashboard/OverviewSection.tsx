@@ -2,6 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
+import Link from '@/components/guarded-link';
+import { useAuth } from '@/components/auth-provider';
+import { canManageEmployeeAssignments } from '@/lib/auth';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -21,6 +24,8 @@ export interface OverviewSectionProps {
   states: Array<{ id: number; name: string; employeeCount: number; color?: string }>;
   onStateSelect: (state: OverviewSectionProps['states'][number]) => void;
   markers: LocationMarker[];
+  homeMarkers: ReadonlyMap<number, LocationMarker>;
+  homeStatus: 'loading' | 'error' | 'ready';
   highlightedEmployee: LocationEmployee | null;
   selectedEmployeeMarkers: LocationMarker[];
   onResetView: () => void;
@@ -31,19 +36,21 @@ export interface OverviewSectionProps {
   locationsLoading: boolean; locationsError: string | null; locationsSyncedAt: number | null;
   onRefreshLocations: () => void;
   journeyLoading: boolean; journeyError: string | null;
-  journeySummary: { total: number; unmapped: number; hasHome: boolean };
+  journeySummary: { total: number; unmapped: number };
   onRetryJourney: () => void;
   periodLabel: string; mapResetKey: number;
 }
 
 export default function OverviewSection(props: OverviewSectionProps) {
-  const { kpis, states, onStateSelect, markers, highlightedEmployee, selectedEmployeeMarkers,
+  const { userRole, currentUser } = useAuth();
+  const { kpis, states, onStateSelect, markers, homeMarkers, homeStatus, highlightedEmployee, selectedEmployeeMarkers,
     onResetView, onMarkerClick, onEmployeeSelect, employeeList, locationsLoading, locationsError,
     locationsSyncedAt, onRefreshLocations, journeyLoading, journeyError, journeySummary,
     onRetryJourney, periodLabel, mapResetKey } = props;
   const [search, setSearch] = useState('');
   const [city, setCity] = useState('all');
   const [freshness, setFreshness] = useState('all');
+  const [showHomes, setShowHomes] = useState(false);
   const [mobileView, setMobileView] = useState<'map' | 'list'>('map');
   const [now, setNow] = useState(Date.now);
   const listRef = useRef<HTMLDivElement>(null);
@@ -57,15 +64,26 @@ export default function OverviewSection(props: OverviewSectionProps) {
   })), [employeeList, search, city, freshness, now]);
   const ids = useMemo(() => new Set(filtered.map(employee => employee.id)), [filtered]);
   const selectedId = highlightedEmployee?.id;
+  const selectedHome = selectedId == null ? undefined : homeMarkers.get(selectedId);
   useEffect(() => { if (selectedId != null && !ids.has(selectedId)) onResetView(); }, [ids, selectedId, onResetView]);
   useEffect(() => {
     const row = listRef.current?.querySelector<HTMLButtonElement>(`[data-employee-id="${selectedId}"]`);
     if (row && listRef.current) listRef.current.scrollTop = Math.max(0, row.offsetTop - listRef.current.offsetTop - 8);
   }, [selectedId]);
   const visibleMarkers = useMemo(() => {
-    const base = markers.filter(marker => ids.has(Number(marker.employeeId ?? marker.id)) && (selectedId == null || Number(marker.employeeId ?? marker.id) === selectedId));
-    return selectedId != null && ids.has(selectedId) ? [...base, ...selectedEmployeeMarkers] : base;
-  }, [markers, ids, selectedId, selectedEmployeeMarkers]);
+    if (selectedId == null) {
+      const layer = showHomes ? Array.from(homeMarkers.values()) : markers;
+      return layer.filter(marker => ids.has(Number(marker.employeeId ?? marker.id)));
+    }
+    if (!ids.has(selectedId)) return [];
+    const live = markers.filter(marker => marker.employeeId === selectedId);
+    return [...live, ...(selectedHome ? [selectedHome] : []), ...selectedEmployeeMarkers];
+  }, [markers, homeMarkers, ids, selectedId, selectedHome, selectedEmployeeMarkers, showHomes]);
+  const emptyMessage = selectedId != null
+    ? homeStatus === 'loading' || journeyLoading ? 'Loading locations…' : 'No mapped locations for this employee in the selected period.'
+    : !filtered.length ? 'No employees match your filters.'
+    : showHomes ? 'No saved homes in the list. Select an employee to check their profile.'
+    : locationsLoading ? 'Loading locations…' : 'No last-known positions for these employees.';
   const knownCount = employeeList.filter(employee => employee.hasLocation).length;
   const chooseEmployee = (employee: LocationEmployee) => { onEmployeeSelect(employee); setMobileView('map'); };
 
@@ -88,7 +106,7 @@ export default function OverviewSection(props: OverviewSectionProps) {
 
     <section className="space-y-3" aria-label="Employee locations">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div><h2 className="text-sm font-semibold">Employee locations</h2><p className="mt-0.5 text-xs text-muted-foreground">Last-known positions · select an employee to see home and movement history.</p></div>
+        <div><h2 className="text-sm font-semibold">Employee locations</h2><p className="mt-0.5 text-xs text-muted-foreground">Select an employee to see their saved home, last GPS update and movement history.</p></div>
         <div className="flex items-center gap-2">
           <span className="text-xs text-muted-foreground" title={locationsSyncedAt ? formatLocationTime(locationsSyncedAt) : undefined}>
             {locationsLoading ? 'Refreshing…' : locationsError ? 'Refresh failed' : locationsSyncedAt ? `Synced ${new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit' }).format(locationsSyncedAt)}` : 'Not synced'}
@@ -100,7 +118,7 @@ export default function OverviewSection(props: OverviewSectionProps) {
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-[180px] flex-1 sm:max-w-xs"><Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" /><Input type="search" aria-label="Search employees" placeholder="Search employees…" value={search} onChange={event => setSearch(event.target.value)} className="h-9 pl-8 text-sm" /></div>
         <Select value={city} onValueChange={setCity}><SelectTrigger aria-label="Assigned city" className="h-9 w-[160px]"><SelectValue placeholder="All assigned cities" /></SelectTrigger><SelectContent><SelectItem value="all">All assigned cities</SelectItem>{cities.map(item => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select>
-        <Select value={freshness} onValueChange={setFreshness}><SelectTrigger aria-label="Location freshness" className="h-9 w-[170px]"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All locations</SelectItem><SelectItem value="recent">Updated &lt;15 min</SelectItem><SelectItem value="older">Older updates</SelectItem><SelectItem value="missing">No location</SelectItem></SelectContent></Select>
+        <Select value={freshness} onValueChange={setFreshness}><SelectTrigger aria-label="Location freshness" className="h-9 w-[170px]"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All locations</SelectItem><SelectItem value="recent">Updated &lt;15 min</SelectItem><SelectItem value="older">Older updates</SelectItem><SelectItem value="missing">No GPS update</SelectItem></SelectContent></Select>
         <span className="ml-auto text-xs text-muted-foreground">{filtered.length} of {employeeList.length} employees</span>
       </div>
       {locationsError && <div role="alert" className="flex items-center gap-2 rounded-md border border-amber-300/50 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"><AlertCircle className="h-4 w-4 shrink-0" />{locationsError}</div>}
@@ -110,20 +128,33 @@ export default function OverviewSection(props: OverviewSectionProps) {
       <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[minmax(0,1fr)_320px]">
         <div className={`${mobileView === 'map' ? 'flex' : 'hidden'} min-w-0 flex-col overflow-hidden rounded-lg border bg-card lg:flex`}>
           <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b px-3 py-2 text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5"><LocateFixed className="h-3.5 w-3.5" />Last known</span>
-            {selectedId != null && <><span className="inline-flex items-center gap-1.5"><Home className="h-3.5 w-3.5" />Home</span><span>1, 2, 3 · recorded points in order</span></>}
-            <span className="ml-auto">{selectedId != null ? periodLabel : 'Latest available updates'}</span>
+            {selectedId == null ? <>
+              <div className="inline-flex rounded-md bg-muted p-0.5" role="group" aria-label="Map locations">
+                <button type="button" aria-pressed={!showHomes} onClick={() => setShowHomes(false)} className="inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 font-medium aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm"><LocateFixed className="h-3.5 w-3.5" />Last known</button>
+                <button type="button" aria-pressed={showHomes} onClick={() => setShowHomes(true)} className="inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 font-medium aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm"><Home className="h-3.5 w-3.5" />Saved homes</button>
+              </div>
+              <span className="ml-auto">{visibleMarkers.length} mapped</span>
+            </> : <>
+              <span className="inline-flex items-center gap-1.5"><LocateFixed className="h-3.5 w-3.5" />Last known</span>
+              {selectedHome && <span className="inline-flex items-center gap-1.5"><Home className="h-3.5 w-3.5" />Home</span>}
+              <span>1, 2, 3 · recorded points in order</span>
+              <span className="ml-auto">{periodLabel}</span>
+            </>}
           </div>
           <div className="relative isolate h-[55dvh] min-h-[360px] grow lg:h-[calc(100dvh-350px)]">
             <div className="absolute inset-0">
               <LeafletMap center={props.mapCenter} zoom={props.mapZoom} markers={visibleMarkers} highlightedEmployee={highlightedEmployee as unknown as Record<string, unknown> | null} onMarkerClick={onMarkerClick} fitMarkers viewKey={`${selectedId ?? 'all'}:${selectedId != null ? periodLabel : ''}:${search}:${city}:${freshness}:${mapResetKey}`} />
             </div>
-            {visibleMarkers.length === 0 && <div className="pointer-events-none absolute inset-0 z-[500] grid place-items-center p-6"><p role="status" className="max-w-sm rounded-lg border bg-card/95 px-4 py-3 text-center text-sm shadow-sm">{locationsLoading || journeyLoading ? 'Loading locations…' : selectedId != null ? 'No mapped locations for this employee in the selected period.' : filtered.length ? 'No last-known positions for these employees.' : 'No employees match your filters.'}</p></div>}
+            {visibleMarkers.length === 0 && <div className="pointer-events-none absolute inset-0 z-[500] grid place-items-center p-6"><p role="status" className="max-w-sm rounded-lg border bg-card/95 px-4 py-3 text-center text-sm shadow-sm">{emptyMessage}</p></div>}
           </div>
           {selectedId != null && <div className="shrink-0 border-t px-3 py-2.5 text-xs" aria-live="polite">
-            <div className="flex flex-wrap items-center justify-between gap-1"><span className="font-medium">{highlightedEmployee?.name}</span><span className="text-muted-foreground">{journeyLoading ? 'Loading home and movement history…' : `${journeySummary.total} recorded ${journeySummary.total === 1 ? 'point' : 'points'} · ${journeySummary.hasHome ? 'Home available' : 'No saved home location'}`}</span></div>
+            <div className="flex flex-wrap items-center justify-between gap-1"><span className="font-medium">{highlightedEmployee?.name}</span><span className="text-muted-foreground">
+              {selectedHome ? 'Home available' : homeStatus === 'loading' ? 'Checking home…' : homeStatus === 'error' ? 'Home unavailable' : 'No saved home location'}
+              {' · '}{journeyLoading ? 'Loading movement history…' : journeyError ? 'History unavailable' : `${journeySummary.total} recorded ${journeySummary.total === 1 ? 'point' : 'points'}`}
+            </span></div>
+            {canManageEmployeeAssignments(userRole, currentUser) && <Link className="mt-1 inline-block underline underline-offset-2" href={`/dashboard/employees/${selectedId}/edit`}>Edit role and sales regions</Link>}
             {!journeyLoading && journeySummary.unmapped > 0 && <p className="mt-1 text-muted-foreground">{journeySummary.unmapped} recorded points have no valid coordinates. Numbering preserves their place in the sequence.</p>}
-            {journeyError && <div role="alert" className="mt-1 flex items-center gap-2 text-destructive">{journeyError}<button type="button" className="underline" onClick={onRetryJourney}>Retry</button></div>}
+            {(journeyError || homeStatus === 'error') && <div role="alert" className="mt-1 flex items-center gap-2 text-destructive">{homeStatus === 'error' && 'Could not load the saved home. '}{journeyError}<button type="button" className="underline" onClick={onRetryJourney}>Retry</button></div>}
             <p className="mt-1 text-muted-foreground">Nearby markers are spread apart for selection; connecting lines point to the recorded coordinates.</p>
           </div>}
         </div>
@@ -133,9 +164,11 @@ export default function OverviewSection(props: OverviewSectionProps) {
             {filtered.length === 0 ? <p className="p-5 text-center text-sm text-muted-foreground">{search || city !== 'all' || freshness !== 'all' ? 'No employees match your filters.' : 'No employees available.'}</p> : filtered.map(employee => {
               const age = locationAge(employee.locationTimestamp, now);
               return <button key={employee.id} data-employee-id={employee.id} type="button" aria-pressed={selectedId === employee.id} onClick={() => chooseEmployee(employee)} className={`block w-full border-l-2 px-3 py-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${selectedId === employee.id ? 'border-l-primary bg-accent' : 'border-l-transparent hover:bg-muted/50'}`}>
-                <div className="flex items-start gap-2.5"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-muted text-[11px] font-medium" aria-hidden="true">{employee.name.split(' ').filter(Boolean).slice(0, 2).map(part => part[0]).join('')}</span><div className="min-w-0 flex-1"><p className="truncate text-[13px] font-medium" title={employee.name}>{employee.name}</p><p className="mt-0.5 text-xs text-muted-foreground">{employee.position}</p></div><ChevronRight className="mt-1 h-3.5 w-3.5 shrink-0 text-muted-foreground" /></div>
+                <div className="flex items-start gap-2.5"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-muted text-[11px] font-medium" aria-hidden="true">{employee.name.split(' ').filter(Boolean).slice(0, 2).map(part => part[0]).join('')}</span><div className="min-w-0 flex-1"><p className="truncate text-[13px] font-medium" title={employee.name}>{employee.name}</p><p className="mt-0.5 text-xs text-muted-foreground">{employee.position}</p></div>
+                  {homeMarkers.has(employee.id) && <Home aria-label="Home saved" className="mt-1 h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
+                  <ChevronRight className="mt-1 h-3.5 w-3.5 shrink-0 text-muted-foreground" /></div>
                 <p className="mt-2 truncate text-xs text-muted-foreground" title="Assigned city, not a GPS-derived address">Assigned: {employee.location || 'Not set'}</p>
-                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-[11px]"><span title={formatLocationTime(employee.locationTimestamp)} className={`inline-flex items-center gap-1.5 ${employee.hasLocation && age.fresh ? 'text-emerald-700 dark:text-emerald-300' : 'text-muted-foreground'}`}><span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${employee.hasLocation && age.fresh ? 'bg-emerald-500' : 'bg-muted-foreground/50'}`} />{employee.hasLocation ? age.label : 'No location available'}</span><span className="text-muted-foreground">{employee.visits} {employee.visits === 1 ? 'visit' : 'visits'}</span></div>
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-[11px]"><span title={formatLocationTime(employee.locationTimestamp)} className={`inline-flex items-center gap-1.5 ${employee.hasLocation && age.fresh ? 'text-emerald-700 dark:text-emerald-300' : 'text-muted-foreground'}`}><span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${employee.hasLocation && age.fresh ? 'bg-emerald-500' : 'bg-muted-foreground/50'}`} />{employee.hasLocation ? age.label : 'No GPS update'}</span><span className="text-muted-foreground">{employee.visits} {employee.visits === 1 ? 'visit' : 'visits'}</span></div>
               </button>;
             })}
           </div>

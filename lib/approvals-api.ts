@@ -149,10 +149,18 @@ export const approvalsApi = {
     status: AttendanceRequestStatus | string,
     page: number = 0,
     size: number = DEFAULT_PAGE_SIZE,
+    range?: { from: string; to: string; employeeId?: number; signal?: AbortSignal },
   ): Promise<ApprovalPage> {
-    const normalized = normalizeStatus(status);
-    const path = `/api/hr/attendance/requests/by-status?status=${encodeURIComponent(normalized)}&page=${page}&size=${size}`;
-    const data = await request(path, token);
+    const params = new URLSearchParams({ status: normalizeStatus(status), page: String(page), size: String(size) });
+    if (range) {
+      params.set('from', range.from);
+      params.set('to', range.to);
+      if (range.employeeId != null) params.set('employeeId', String(range.employeeId));
+    }
+    const data = await request(`/api/hr/attendance/requests/by-status?${params}`, token, { signal: range?.signal });
+    if (range && !Array.isArray(data) && !Array.isArray(sourceRecord(data)?.content)) {
+      throw new Error('The server did not return attendance corrections. Please retry.');
+    }
     // Backend returns paginated envelope; handle both {content,...} and raw array fallbacks safely
     const rawItems = Array.isArray(data)
       ? data
@@ -166,6 +174,7 @@ export const approvalsApi = {
       const n = normalizeApproval(v);
       return n ? [n] : [];
     });
+    if (range && content.length !== rawItems.length) throw new Error('Invalid attendance correction data.');
     return normalizePage(data, content);
   },
 

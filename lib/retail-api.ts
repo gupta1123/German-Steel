@@ -548,9 +548,13 @@ export const RetailAPI = {
     if (!task) throw new Error('Task details were not returned.');
     return task;
   },
-  async getPricing(token: string, options: { page?: number; size?: number; from?: string; to?: string; competitorBrandId?: number; city?: string; assignedEmployeeId?: number } = {}): Promise<ApiPage<RetailPricing>> {
+  async getPricing(token: string, options: { page?: number; size?: number; from?: string; to?: string; competitorBrandId?: number; city?: string; assignedEmployeeId?: number } = {}, signal?: AbortSignal): Promise<ApiPage<RetailPricing>> {
     const page = options.page ?? 0; const size = options.size ?? 50;
-    const response = await request(`/api/retail/pricing${queryString({ ...options, page, size })}`, token);
+    const response = await request(`/api/retail/pricing${queryString({ ...options, page, size })}`, token, { signal, cache: 'no-store' });
+    const envelope = recordOf(response);
+    if (![response, envelope?.content, envelope?.data, recordOf(envelope?.data)?.content].some(Array.isArray)) {
+      throw new Error('The server did not return a pricing list.');
+    }
     const items = pageItems(response).flatMap((value) => {
       const item = recordOf(value); const id = numberOf(item?.id); if (id == null || !item) return [];
       const creatorId = numberOf(item.createdByEmployeeId);

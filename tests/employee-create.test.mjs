@@ -230,12 +230,10 @@ test('Create mode does not import employeeIdExists', () => {
 // 6. Role mapping
 // ============================================================
 
-test('Role mapping converts Field Officer to RETAIL_FE', () => {
-  assert.ok(
-    wizardContent.includes("roleForApi === 'Field Officer' ? 'RETAIL_FE'") ||
-    wizardContent.includes("role === 'Field Officer' ? 'RETAIL_FE'"),
-    'Field Officer must map to RETAIL_FE'
-  );
+test('Field Officer uses the selected business role without forcing retail', () => {
+  assert.ok(wizardContent.includes("newEmployee.role === 'Field Officer' ? newEmployee.fieldOfficerRole"));
+  assert.ok(wizardContent.includes('employeeRole: roleForApi'));
+  assert.ok(!wizardContent.includes("role === 'Field Officer' ? 'RETAIL_FE'"));
 });
 
 test('Role mapping converts Manager to MANAGER', () => {

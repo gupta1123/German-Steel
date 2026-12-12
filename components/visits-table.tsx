@@ -1,5 +1,7 @@
 "use client";
 
+import { VisitExportButton } from '@/components/visit-export';
+import { loadVisitReportRows } from '@/lib/visit-report';
 import { AdminRemovalAction } from '@/components/admin-removal-action';
 import { adminRemovalPaths } from '@/lib/admin-removals-api';
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
@@ -22,7 +24,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Card, CardContent } from "@/components/ui/card";
-import { CalendarIcon, DownloadIcon, ChevronLeft, ChevronRight, Loader2, User, ChevronDown, ChevronUp, Filter } from "lucide-react";
+import { CalendarIcon, ChevronLeft, ChevronRight, Loader2, User, ChevronDown, ChevronUp, Filter } from "lucide-react";
 import { format } from "date-fns";
 import {
   Popover,
@@ -36,7 +38,7 @@ import { useRouter } from "next/navigation";
 // Removed dropdown menu imports as Actions now uses direct navigation
 import { type VisitDto, type EmployeeUserDto } from "@/lib/api";
 import { teamsApi, type TeamEmployee } from "@/lib/teams-api";
-import { resolveVisitCity, resolveVisitClient, visitsApi, type VisitClientKind, type VisitType } from "@/lib/visits-api";
+import { hasVisitTime, resolveVisitCity, resolveVisitClient, visitsApi, type VisitClientKind, type VisitType } from "@/lib/visits-api";
 import { format as formatDate } from "date-fns";
 import { useAuth } from "@/components/auth-provider";
 import { getCorrectedRoleFlags } from "@/lib/auth";
@@ -117,15 +119,6 @@ const buildEmployeeFilterName = (employee: EmployeeUserDto): string => {
 
 type VisitListStatus = "Assigned" | "Ongoing" | "Completed";
 
-const hasVisitTime = (value?: string | null): boolean => {
-  if (value === null || value === undefined) {
-    return false;
-  }
-
-  const normalized = String(value).trim().toLowerCase();
-  return normalized !== "" && normalized !== "null" && normalized !== "undefined" && normalized !== "-";
-};
-
 const deriveVisitStatus = (visit: Pick<VisitDto, "checkinTime" | "checkoutTime">): VisitListStatus => {
   const hasCheckin = hasVisitTime(visit.checkinTime);
   const hasCheckout = hasVisitTime(visit.checkoutTime);
@@ -172,9 +165,7 @@ export default function VisitsTable() {
   const [currentPage, setCurrentPage] = useState(0);
   const [pageSize, setPageSize] = useState(10);
   const [totalPages, setTotalPages] = useState(0);
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [totalElements, setTotalElements] = useState(0);
-  const [isExporting, setIsExporting] = useState(false);
   const [expandedCards, setExpandedCards] = useState<number[]>([]);
   const [areFiltersVisible, setAreFiltersVisible] = useState(true);
 
@@ -633,191 +624,6 @@ export default function VisitsTable() {
     setCurrentPage(0);
   }, [isStateHydrated, startDate, endDate, selectedVisitType, selectedExecutive, pageSize]);
 
-  const csvEscape = (val: string | number | null | undefined): string => {
-    if (val === null || val === undefined) return '';
-    let s = String(val);
-    if (s.includes('"')) s = s.replace(/"/g, '""');
-    if (/[",\n]/.test(s)) s = `"${s}"`;
-    return s;
-  };
-
-  const buildCsvAndDownload = (rowsForCsv: Row[]) => {
-    const headers = [
-      'Customer Name',
-      'Client Type',
-      'City',
-      'Executive',
-      'Date',
-      'Status',
-      'Purpose',
-      'Visit Start',
-      'Visit End',
-      'State',
-    ];
-
-    const lines = [headers.map(csvEscape).join(',')];
-
-    for (const r of rowsForCsv) {
-      const status = r.status ?? 'Assigned';
-      const line = [
-        r.customerName,
-        clientKindLabel(r.clientKind) ?? '',
-        r.city ?? '',
-        resolveExecutiveName(r.executive, r.employeeId),
-        r.date,
-        status,
-        r.purpose ?? '',
-        r.visitStart ?? '',
-        r.visitEnd ?? '',
-        r.state ?? '',
-      ].map(csvEscape).join(',');
-      lines.push(line);
-    }
-
-    const csv = lines.join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'visits.csv';
-    link.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleExport = async () => {
-    if (!startDate || !endDate || dateRangeInvalid || !token) return;
-    try {
-      setIsExporting(true);
-      const startStr = formatDate(startDate, 'yyyy-MM-dd');
-      const endStr = formatDate(endDate, 'yyyy-MM-dd');
-      const visitType = selectedVisitType !== 'all' ? (selectedVisitType as VisitType) : undefined;
-      const assignedEmployeeId = selectedExecutive !== 'all' ? Number(selectedExecutive) : undefined;
-
-      // Use new combined endpoint for export — paginated, not fetching every page for table render
-      const size = 200;
-      const first = await visitsApi.getCommonVisits(token, { page: 0, size, visitType, from: startStr, to: endStr, assignedEmployeeId, q: visitQuery, outcome: outcome === "all" ? undefined : outcome });
-      let allRows: Row[] = first.content.map((v: unknown) => {
-        const anyV = v as Record<string, unknown>;
-        const isNew = 'scheduledVisitDate' in anyV;
-        if (isNew) {
-          const nv = v as import('@/lib/visits-api').CommonVisitRow;
-          const hasCheckin = hasVisitTime(nv.actualCheckinAt);
-          const hasCheckout = hasVisitTime(nv.actualCheckoutAt);
-          const status: VisitListStatus = hasCheckin && hasCheckout ? 'Completed' : hasCheckin ? 'Ongoing' : 'Assigned';
-          const client = resolveVisitClient(nv);
-          const exportCity = resolveVisitCity(nv);
-          return {
-            id: nv.id,
-            customerName: client.name,
-            clientKind: client.kind,
-            executive: nv.assignedEmployeeName || '—',
-            employeeId: nv.assignedEmployeeId,
-            date: nv.scheduledVisitDate,
-            status,
-            purpose: nv.purpose ?? undefined,
-            visitStart: status === 'Assigned' ? undefined : (nv.actualCheckinAt ?? nv.scheduledStartTime ?? undefined),
-            visitEnd: status === 'Completed' ? (nv.actualCheckoutAt ?? nv.scheduledEndTime ?? undefined) : undefined,
-            intent: (nv as unknown as { intent?: number }).intent,
-            lastUpdated: undefined,
-            priority: undefined,
-            outcome: nv.outcome ?? undefined,
-            feedback: undefined,
-            city: exportCity === '—' ? undefined : exportCity,
-            state: nv.locationState ?? undefined,
-            checkinTime: nv.actualCheckinAt ?? undefined,
-            checkoutTime: nv.actualCheckoutAt ?? undefined,
-          };
-        }
-        const legacy = v as unknown as { id: number; storeName: string; employeeName: string; employeeId: number; visit_date: string; checkinTime?: string | null; checkoutTime?: string | null; intent?: number; updatedAt?: string; updatedTime?: string; purpose?: string; priority?: string; outcome?: string; feedback?: string; city?: string; state?: string };
-        return {
-          id: legacy.id,
-          customerName: legacy.storeName,
-          executive: legacy.employeeName,
-          employeeId: legacy.employeeId,
-          date: legacy.visit_date,
-          status: deriveVisitStatus(legacy as unknown as Pick<import('@/lib/api').VisitDto, 'checkinTime' | 'checkoutTime'>),
-          purpose: legacy.purpose ?? undefined,
-          visitStart: legacy.checkinTime ?? undefined,
-          visitEnd: legacy.checkoutTime ?? undefined,
-          intent: legacy.intent ?? undefined,
-          lastUpdated: legacy.updatedAt ? `${legacy.updatedAt} ${legacy.updatedTime || ''}` : undefined,
-          priority: legacy.priority ?? undefined,
-          outcome: legacy.outcome ?? undefined,
-          feedback: legacy.feedback ?? undefined,
-          city: legacy.city ?? undefined,
-          state: legacy.state ?? undefined,
-          checkinTime: legacy.checkinTime ?? undefined,
-          checkoutTime: legacy.checkoutTime ?? undefined,
-        };
-      });
-
-      for (let page = 1; page < first.totalPages; page++) {
-        const res = await visitsApi.getCommonVisits(token, { page, size, visitType, from: startStr, to: endStr, assignedEmployeeId, q: visitQuery, outcome: outcome === "all" ? undefined : outcome });
-        const mapped = res.content.map((v: unknown) => {
-          const anyV = v as Record<string, unknown>;
-          const isNew = 'scheduledVisitDate' in anyV;
-          if (isNew) {
-            const nv = v as import('@/lib/visits-api').CommonVisitRow;
-            const hasCheckin = hasVisitTime(nv.actualCheckinAt);
-            const hasCheckout = hasVisitTime(nv.actualCheckoutAt);
-            const status: VisitListStatus = hasCheckin && hasCheckout ? 'Completed' : hasCheckin ? 'Ongoing' : 'Assigned';
-            const client = resolveVisitClient(nv);
-            const exportCity2 = resolveVisitCity(nv);
-            return {
-              id: nv.id,
-              customerName: client.name,
-              clientKind: client.kind,
-              executive: nv.assignedEmployeeName || '—',
-              employeeId: nv.assignedEmployeeId,
-              date: nv.scheduledVisitDate,
-              status,
-              purpose: nv.purpose ?? undefined,
-              visitStart: nv.actualCheckinAt ?? undefined,
-              visitEnd: nv.actualCheckoutAt ?? undefined,
-              intent: undefined,
-              lastUpdated: undefined,
-              priority: undefined,
-              outcome: nv.outcome ?? undefined,
-              feedback: undefined,
-              city: exportCity2 === '—' ? undefined : exportCity2,
-              state: nv.locationState ?? undefined,
-              checkinTime: nv.actualCheckinAt ?? undefined,
-              checkoutTime: nv.actualCheckoutAt ?? undefined,
-            };
-          }
-          const legacy = v as unknown as { id: number; storeName: string; employeeName: string; employeeId: number; visit_date: string; checkinTime?: string | null; checkoutTime?: string | null; intent?: number; updatedAt?: string; updatedTime?: string; purpose?: string };
-          return {
-            id: legacy.id,
-            customerName: legacy.storeName,
-            executive: legacy.employeeName,
-            employeeId: legacy.employeeId,
-            date: legacy.visit_date,
-            status: deriveVisitStatus(legacy as unknown as Pick<import('@/lib/api').VisitDto, 'checkinTime' | 'checkoutTime'>),
-            purpose: legacy.purpose ?? undefined,
-            visitStart: legacy.checkinTime ?? undefined,
-            visitEnd: legacy.checkoutTime ?? undefined,
-            intent: legacy.intent,
-            lastUpdated: undefined,
-            priority: undefined,
-            outcome: undefined,
-            feedback: undefined,
-            city: undefined,
-            state: undefined,
-            checkinTime: legacy.checkinTime ?? undefined,
-            checkoutTime: legacy.checkoutTime ?? undefined,
-          };
-        });
-        allRows = allRows.concat(mapped);
-      }
-
-      buildCsvAndDownload(allRows);
-    } catch {
-      alert('Failed to export CSV');
-    } finally {
-      setIsExporting(false);
-    }
-  };
-
   const employeeNameById = useMemo(() => {
     const map = new Map<number, string>();
     for (const employee of [...employees, ...teamMembers]) {
@@ -846,6 +652,21 @@ export default function VisitsTable() {
     return null;
   };
 
+  const exportVisits = <VisitExportButton compact disabled={dateRangeInvalid || !startDate || !endDate} report={{
+    description: 'Choose the columns for all visits matching your current filters, across every page.',
+    employeeName: id => employeeNameById.get(id),
+    load: async () => {
+      if (!token || !startDate || !endDate || dateRangeInvalid) throw new Error('Choose a valid date range.');
+      const from = formatDate(startDate, 'yyyy-MM-dd');
+      const to = formatDate(endDate, 'yyyy-MM-dd');
+      return loadVisitReportRows(page => visitsApi.getCommonVisits(token, {
+        page, size: 100, from, to, q: visitQuery, outcome: outcome === 'all' ? undefined : outcome,
+        visitType: selectedVisitType === 'all' ? undefined : selectedVisitType as VisitType,
+        assignedEmployeeId: selectedExecutive === 'all' ? undefined : Number(selectedExecutive),
+      }));
+    },
+  }} />;
+
   const statusClassName = (status?: string) => {
     if (status === "Completed") return "bg-emerald-50 text-emerald-700 ring-emerald-600/15";
     if (status === "Ongoing") return "bg-amber-50 text-amber-700 ring-amber-600/15";
@@ -854,6 +675,7 @@ export default function VisitsTable() {
 
   return (
     <div className="mx-auto w-full max-w-none py-4">
+      <div className="mb-3 flex justify-end"><VisitExportButton /></div>
       {areFiltersVisible ? (
         <>
           <div className="mb-3 flex flex-col gap-2 lg:flex-row lg:items-center">
@@ -949,17 +771,7 @@ export default function VisitsTable() {
               >
                 <Filter className="h-4 w-4" />
               </Button>
-              <Button
-                variant="outline"
-                size="icon"
-                className="h-8 w-8 shadow-none"
-                onClick={handleExport}
-                disabled={isExporting || dateRangeInvalid || !startDate || !endDate}
-                aria-label="Export visits"
-                title="Export visits"
-              >
-                {isExporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <DownloadIcon className="h-4 w-4" />}
-              </Button>
+              {exportVisits}
             </div>
           </div>
           <hr className="mb-4 border-border" />
@@ -976,17 +788,7 @@ export default function VisitsTable() {
           >
             <Filter className="h-4 w-4" />
           </Button>
-          <Button
-            variant="outline"
-            size="icon"
-            className="h-8 w-8 shadow-none"
-            onClick={handleExport}
-            disabled={isExporting || dateRangeInvalid || !startDate || !endDate}
-            aria-label="Export visits"
-            title="Export visits"
-          >
-            {isExporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <DownloadIcon className="h-4 w-4" />}
-          </Button>
+          {exportVisits}
         </div>
       )}
 

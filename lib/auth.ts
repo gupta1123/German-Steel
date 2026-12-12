@@ -57,6 +57,7 @@ export interface CurrentUserDto {
   password: string;
   username: string;
   authorities: Array<{ authority: string }>;
+  accountAuthorities?: string[];
   accountNonExpired: boolean;
   accountNonLocked: boolean;
   credentialsNonExpired: boolean;
@@ -80,6 +81,11 @@ export const hasManagerPrivileges = (userRole: string | null, currentUser?: Curr
 export const hasAdminSetupPrivileges = (userRole: string | null, currentUser?: CurrentUserDto | null): boolean => (
   isAdminSetupRoleValue(userRole) || (currentUser?.authorities ?? []).some((authority) => isAdminSetupRoleValue(authority.authority))
 );
+
+export const canManageEmployeeAssignments = (role: string | null, user?: CurrentUserDto | null) =>
+  (user?.accountAuthorities ?? [role, ...(user?.authorities ?? []).map(entry => entry.authority)]).some(value =>
+    ['ADMIN', 'ROLE_ADMIN', 'MANAGER', 'ROLE_MANAGER', 'SCOPE_ALL_ZONES_ALL_MODULES'].includes(normalizeRoleValue(value) ?? '')
+  );
 
 export const getCorrectedRoleFlags = (
   userRole: string | null,
@@ -244,6 +250,11 @@ const normalizeProfile = (raw: unknown, username: string, fallbackRole: string) 
     password: '',
     username: userRoleData.username,
     authorities: rolesFinal.map((authority) => ({ authority })),
+    // Dashboard roles include employee job titles. Assignment permissions use only the account.
+    accountAuthorities: roleListFrom({
+      roles: profile.roles, userRole: profile.userRole, role: profile.role,
+      authorities: profile.authorities,
+    }, '').concat(fallbackRole),
     accountNonExpired: profile.accountNonExpired !== false,
     accountNonLocked: profile.accountNonLocked !== false,
     credentialsNonExpired: profile.credentialsNonExpired !== false,

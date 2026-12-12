@@ -63,13 +63,12 @@ test('Employee Edit wizard uses documented contracts and separates credentials',
   assert.ok(wizardContent.includes('/api/common/employees/'), 'Should use PUT /api/common/employees/{id}');
   // Must use auth contract for create
   assert.ok(wizardContent.includes('/api/auth/employees-with-credentials'), 'Should use POST /api/auth/employees-with-credentials');
-  // Must use filtered lookup for employee fetch, not full directory
-  assert.ok(wizardContent.includes('teamsApi.getEmployeesPage'), 'Should use filtered lookup teamsApi.getEmployeesPage');
-  assert.ok(wizardContent.includes('Direct GET /api/common/employees/{id} is not documented'), 'Should report backend gap for direct GET');
-  // Password should not be displayed/fetched; only sent on create via auth contract
-  // Check that the file does not contain password display in profile data (it should only be in create payload)
-  const hasPasswordDisplay = wizardContent.includes('userDto?.password') && wizardContent.includes('password: String');
-  // Allow password in create payload, but not in profile fetch display
+  // A direct lookup loads the employee's current role and all assigned region IDs.
+  assert.match(wizardContent, /teamsApi\.getEmployeeById\(token, Number\(employeeId\)\)/);
+  assert.match(wizardContent, /teamsApi\.updateEmployeeRegions\(token, employeeId, selectedRegionIds\)/);
+  const edit = wizardContent.slice(wizardContent.indexOf('const profilePayload'), wizardContent.indexOf('toast.success("Employee updated"'));
+  assert.ok(edit.includes('JSON.stringify(profilePayload)'));
+  assert.doesNotMatch(edit, /password|userName|userRole|designation/i);
   assert.ok(!wizardContent.includes('API.getEmployeeById'), 'Should not use legacy getById for profile');
 });
 

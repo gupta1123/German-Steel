@@ -98,18 +98,27 @@ const normalizeLog = (value: unknown): AttendanceLog | null => {
   };
 };
 
+function logPage(data: unknown, size: number) {
+  const source = sourceRecord(data);
+  if (!Array.isArray(data) && !Array.isArray(source?.content) && !Array.isArray(source?.data)) {
+    throw new Error('The server did not return an attendance list. Please retry.');
+  }
+  const content = pageItems(data).map(item => {
+    const log = normalizeLog(item);
+    if (!log) throw new Error('The server returned an invalid attendance log.');
+    return log;
+  });
+  return { content, ...pageMeta(data, size) };
+}
+
 export const attendanceApi = {
-  async getByDate(token: string, date: string, page = 0, size = 50): Promise<{ content: AttendanceLog[]; totalElements: number; totalPages: number; number: number; size: number }> {
-    const data = await request(`/api/hr/attendance/logs/by-date?date=${encodeURIComponent(date)}&page=${page}&size=${size}`, token);
-    const items = pageItems(data).flatMap((v) => { const n = normalizeLog(v); return n ? [n] : []; });
-    const meta = pageMeta(data, size);
-    return { content: items, ...meta };
+  async getByDate(token: string, date: string, page = 0, size = 50, signal?: AbortSignal): Promise<{ content: AttendanceLog[]; totalElements: number; totalPages: number; number: number; size: number }> {
+    const data = await request(`/api/hr/attendance/logs/by-date?date=${encodeURIComponent(date)}&page=${page}&size=${size}`, token, { signal });
+    return logPage(data, size);
   },
-  async getByEmployee(token: string, employeeId: number, from: string, to: string, page = 0, size = 50): Promise<{ content: AttendanceLog[]; totalElements: number; totalPages: number; number: number; size: number }> {
-    const data = await request(`/api/hr/attendance/logs/by-employee/${employeeId}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&page=${page}&size=${size}`, token);
-    const items = pageItems(data).flatMap((v) => { const n = normalizeLog(v); return n ? [n] : []; });
-    const meta = pageMeta(data, size);
-    return { content: items, ...meta };
+  async getByEmployee(token: string, employeeId: number, from: string, to: string, page = 0, size = 50, signal?: AbortSignal): Promise<{ content: AttendanceLog[]; totalElements: number; totalPages: number; number: number; size: number }> {
+    const data = await request(`/api/hr/attendance/logs/by-employee/${employeeId}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&page=${page}&size=${size}`, token, { signal });
+    return logPage(data, size);
   },
   async getVisits(token: string, from: string, to: string, assignedEmployeeId: number, page = 0, size = 50): Promise<unknown> {
     const qs = new URLSearchParams({ from, to, assignedEmployeeId: String(assignedEmployeeId), page: String(page), size: String(size) });

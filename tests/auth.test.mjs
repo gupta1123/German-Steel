@@ -8,6 +8,7 @@ import {
   getCorrectedRoleFlags,
   hasFieldOfficerPrivileges,
   hasManagerPrivileges,
+  canManageEmployeeAssignments,
   hasAdminSetupPrivileges,
   isFieldOfficerRoleValue,
 } from '../lib/auth.ts';
@@ -176,4 +177,14 @@ test('failed profile requests still reject login and remove the new token', asyn
   mockLogin(t, { message: 'Unauthorized' }, 401);
   await assert.rejects(authService.login(credentials), { message: LOGIN_PROFILE_ERROR_MESSAGE });
   assert.equal(values.size, 0);
+});
+
+test('a manager job on an employee login does not grant assignment permissions', async t => {
+  mockBrowser(t);
+  mockLogin(t, { role: 'EMPLOYEE', employee: { id: 66, role: 'MANAGER' } });
+  await authService.login(credentials);
+  const role = authService.getUserRole();
+  const user = authService.getCurrentUser();
+  assert.equal(hasManagerPrivileges(role, user), true);
+  assert.equal(canManageEmployeeAssignments(role, user), false);
 });

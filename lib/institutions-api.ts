@@ -1,5 +1,5 @@
-﻿import { getApiErrorMessage } from '@/lib/api-error';
-import { toTitleCase } from '@/lib/utils';
+﻿import { getApiErrorMessage } from './api-error.ts';
+import { toTitleCase } from './utils.ts';
 
 export const INSTITUTIONS_API_BASE_URL = 'http://ec2-18-211-58-135.compute-1.amazonaws.com:8081';
 
@@ -430,6 +430,7 @@ export type InstitutionDocumentType =
 const normalizeDocument = (value: unknown): InstitutionDocument | null => {
   const item = recordOf(value); if (!item) return null;
   const id = numberOf(item.id); if (id == null) return null;
+  if (item.active === false) return null;
   return {
     id,
     documentType: stringOf(item.documentType, item.type) || '—',

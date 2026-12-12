@@ -27,11 +27,12 @@ test('Field Officer Visit Report uses documented contracts', () => {
   assert.ok(content.includes('loadVisitReportRows'), 'Should retrieve all visit pages');
 });
 
-test('summary and drill-down share the generated snapshot and use real customer routes', () => {
+test('summary, export and drill-down share the generated snapshot and use real customer routes', () => {
   assert.match(content, /const \{ categorizedVisits, details \} = buildVisitReport\(visitsContent\)/);
   assert.match(content, /reportVisits\.filter\(visit => visit\.category === selectedCustomerTypeForDetails\)/);
   assert.match(content, /onClick=\{\(\) => setSelectedCustomerTypeForDetails\(category\)\}/);
-  assert.match(content, /setReportContext\(\{ employeeName: selectedEmployeeName, from: startDate, to: endDate \}\)/);
+  assert.match(content, /setReportContext\(\{ employeeName: selectedEmployeeName, from: startDate, to: endDate, rows: visitsContent, employee \}\)/);
+  assert.match(content, /load: async \(\) => reportContext\.rows/);
   assert.match(content, /href=\{detail\.customerHref\}/);
   assert.ok(!content.includes('/CustomerDetailPage/'));
   assert.ok(!content.includes('fetchCustomerTypeDetails'), 'Category selection must not refetch different data');

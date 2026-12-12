@@ -31,7 +31,7 @@ import { isAdminEmployee, isAdminEmployeeRole, getEmployeeRoleLabel } from "@/li
 import {
   latestLocationMarkers,
   trackingLocationMarkers,
-  validCoordinates,
+  employeeHomeMarker,
   type LocationMarker,
 } from "@/lib/employee-locations";
 import { dashboardApi, type DashboardEmployee } from "@/lib/dashboard-api";
@@ -170,13 +170,16 @@ export default function DashboardPage() {
   const [kpis, setKpis] = useState({ totalVisits: 0, activeEmployees: 0, liveLocations: 0 });
   const [countsByEmployee, setCountsByEmployee] = useState<Map<number, number>>(new Map());
   const [markers, setMarkers] = useState<MapMarker[]>([]);
+  const [homeMarkers, setHomeMarkers] = useState<Map<number, MapMarker>>(new Map());
+  const [homeStatus, setHomeStatus] = useState<'loading' | 'error' | 'ready'>('ready');
+  const [directoryRefresh, setDirectoryRefresh] = useState(0);
   const [locationRefresh, setLocationRefresh] = useState(0);
   const [locationsLoading, setLocationsLoading] = useState(true);
   const [locationsError, setLocationsError] = useState<string | null>(null);
   const [locationsSyncedAt, setLocationsSyncedAt] = useState<number | null>(null);
   const [journeyLoading, setJourneyLoading] = useState(false);
   const [journeyError, setJourneyError] = useState<string | null>(null);
-  const [journeySummary, setJourneySummary] = useState({ total: 0, unmapped: 0, hasHome: false });
+  const [journeySummary, setJourneySummary] = useState({ total: 0, unmapped: 0 });
   const [journeyRetry, setJourneyRetry] = useState(0);
   const [mapResetKey, setMapResetKey] = useState(0);
   const journeyRequest = useRef(0);
@@ -351,19 +354,21 @@ export default function DashboardPage() {
 
   // Load only the employees visible to the logged-in user's role and scope.
   useEffect(() => {
+    let cancelled = false;
     const loadEmployees = async () => {
       if (!isRoleDetermined || !token) return;
       
       try {
-        setIsLoading(true);
+        if (!directoryRefresh) setIsLoading(true);
         const [data, regions] = await Promise.all([
           dashboardApi.getEmployees(token, isManager
             ? userData?.employeeId
               ? { managerId: userData.employeeId }
               : { teamId }
             : {}),
-          dashboardApi.getRegions(token),
+          dashboardApi.getRegions(token).catch(() => []),
         ]);
+        if (cancelled) return;
         const regionNameById = new Map(regions.map((region) => [region.id, region.name]));
         const visible = data.filter((employee) => !isDashboardAdminEmployee(employee));
         const mapped: Employee[] = visible.map((employee) => ({
@@ -378,16 +383,25 @@ export default function DashboardPage() {
           houseLongitude: employee.houseLongitude,
           assignedRegion: employee.regionIds.map((regionId) => regionNameById.get(regionId)).find(Boolean) || 'Unassigned',
         }));
+        const homes = new Map<number, MapMarker>();
+        for (const employee of mapped) {
+          const marker = employeeHomeMarker(employee);
+          if (marker) homes.set(employee.id, marker);
+        }
+        setHomeMarkers(homes);
         setEmployees(mapped);
       } catch (err) {
+        if (cancelled) return;
         console.error('Failed to load dashboard employees:', err);
         setEmployees([]);
+        setHomeMarkers(new Map());
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     };
     void loadEmployees();
-  }, [isRoleDetermined, isManager, userData?.employeeId, teamId, token]);
+    return () => { cancelled = true; };
+  }, [isRoleDetermined, isManager, userData?.employeeId, teamId, token, directoryRefresh]);
 
   // Employee endpoints are already filtered by the logged-in user's scope.
   const displayEmployees = employees;
@@ -725,13 +739,37 @@ export default function DashboardPage() {
 
   const selectedLocationEmployee = highlightedEmployee?.id;
   const selectedLocationName = highlightedEmployee?.name;
+  const hasHome = selectedLocationEmployee != null && homeMarkers.has(selectedLocationEmployee);
+
+  // Some directory responses omit the address. Resolve only the selected
+  // employee, independently of the date range and movement-history request.
+  useEffect(() => {
+    if (!token || selectedLocationEmployee == null || hasHome || !employees.some(employee => employee.id === selectedLocationEmployee)) {
+      setHomeStatus('ready');
+      return;
+    }
+    const controller = new AbortController();
+    setHomeStatus('loading');
+    dashboardApi.getEmployeeHome(token, selectedLocationEmployee, controller.signal)
+      .then(home => {
+        if (controller.signal.aborted) return;
+        const marker = employeeHomeMarker({ id: selectedLocationEmployee, name: selectedLocationName || 'Employee', ...home });
+        if (marker) setHomeMarkers(previous => new Map(previous).set(selectedLocationEmployee, marker));
+        setHomeStatus('ready');
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setHomeStatus('error');
+      });
+    return () => controller.abort();
+  }, [token, selectedLocationEmployee, selectedLocationName, hasHome, employees, journeyRetry]);
+
   const journeyStart = format(dateRange.start, 'yyyy-MM-dd');
   const journeyEnd = format(dateRange.end, 'yyyy-MM-dd');
   useEffect(() => {
     const request = ++journeyRequest.current;
     let cancelled = false;
     setSelectedEmployeeMarkers([]);
-    setJourneySummary({ total: 0, unmapped: 0, hasHome: false });
+    setJourneySummary({ total: 0, unmapped: 0 });
     setJourneyError(null);
     if (selectedLocationEmployee == null || !hasHydratedDateFilter || customDateRangeInvalid || !token) {
       setJourneyLoading(false);
@@ -739,14 +777,6 @@ export default function DashboardPage() {
     }
     setJourneyLoading(true);
     const run = async () => {
-      const points: MapMarker[] = [];
-      const employee = highlightedEmployee;
-      if (employee && validCoordinates(employee.houseLatitude, employee.houseLongitude)) {
-        points.push({ id: `house-${employee.id}`, employeeId: employee.id,
-          name: `${selectedLocationName || 'Employee'} · Home`, type: 'house',
-          lat: Number(employee.houseLatitude), lng: Number(employee.houseLongitude),
-          subtitle: 'Saved home location' });
-      }
       try {
         const history = await dashboardApi.getLocationHistory(
           token,
@@ -756,19 +786,15 @@ export default function DashboardPage() {
         );
         if (cancelled || request !== journeyRequest.current) return;
         const result = trackingLocationMarkers(history);
-        points.push(...result.markers);
-        setSelectedEmployeeMarkers(points);
+        setSelectedEmployeeMarkers(result.markers);
         setJourneySummary({
           total: result.total,
           unmapped: result.unmapped,
-          hasHome: points.some(point => point.type === 'house'),
         });
         setJourneyError(null);
       } catch (error) {
         if (cancelled || request !== journeyRequest.current) return;
         console.error('Could not load employee movement history:', error);
-        setSelectedEmployeeMarkers(points);
-        setJourneySummary({ total: 0, unmapped: 0, hasHome: points.some(point => point.type === 'house') });
         setJourneyError('Movement history could not be loaded.');
       } finally {
         if (!cancelled && request === journeyRequest.current) setJourneyLoading(false);
@@ -776,7 +802,7 @@ export default function DashboardPage() {
     };
     void run();
     return () => { cancelled = true; };
-  }, [selectedLocationEmployee, selectedLocationName, journeyStart, journeyEnd, hasHydratedDateFilter, customDateRangeInvalid, journeyRetry, highlightedEmployee, token]);
+  }, [selectedLocationEmployee, journeyStart, journeyEnd, hasHydratedDateFilter, customDateRangeInvalid, journeyRetry, token]);
 
   const handleEmployeeDetailSelect = useCallback((employee: Employee) => {
     pushHistoryState({
@@ -789,17 +815,14 @@ export default function DashboardPage() {
   }, [pushHistoryState, selectedState]);
 
   const handleMarkerClick = useCallback(async (marker: MapMarker) => {
-    if (marker.type === 'live') {
-      const employeeId = Number(marker.id);
+    if (marker.type === 'live' || marker.type === 'house') {
+      const employeeId = Number(marker.employeeId ?? marker.id);
       const employee = employeeList.find(emp => emp.id === employeeId);
       if (employee) {
         await handleEmployeeSelect(employee as ExtendedEmployee);
       }
     }
   }, [employeeList, handleEmployeeSelect]);
-
-  // Note: All employee location loading is now handled in handleEmployeeSelect
-  // This effect is no longer needed since we load all locations immediately
 
   return (
     <div className="space-y-4">
@@ -992,6 +1015,8 @@ export default function DashboardPage() {
               states={states}
               onStateSelect={handleStateSelect}
               markers={markers}
+              homeMarkers={homeMarkers}
+              homeStatus={homeStatus}
               highlightedEmployee={highlightedEmployee}
               selectedEmployeeMarkers={selectedEmployeeMarkers}
               onResetView={resetLocationView}
@@ -1006,7 +1031,10 @@ export default function DashboardPage() {
               locationsLoading={locationsLoading}
               locationsError={locationsError}
               locationsSyncedAt={locationsSyncedAt}
-              onRefreshLocations={() => setLocationRefresh(value => value + 1)}
+              onRefreshLocations={() => {
+                setLocationRefresh(value => value + 1);
+                setDirectoryRefresh(value => value + 1);
+              }}
               journeyLoading={journeyLoading}
               journeyError={journeyError}
               journeySummary={journeySummary}

@@ -20,6 +20,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { teamsApi } from "@/lib/teams-api";
 import { API } from "@/lib/api";
 import { syncPageQuery } from "@/lib/page-query-sync";
 import { useAuth } from "@/components/auth-provider";
@@ -113,25 +114,11 @@ function EmployeeList() {
   useEffect(() => {
     const token = typeof window !== 'undefined' ? localStorage.getItem('authToken') : null;
     if (!token) return;
-    fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL || 'http://ec2-18-211-58-135.compute-1.amazonaws.com:8081'}/api/common/regions?page=0&size=50`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then(r => r.json())
-      .then((data: unknown) => {
-        const items: unknown[] = Array.isArray(data)
-          ? data
-          : data && typeof data === 'object' && 'content' in data && Array.isArray(data.content) ? data.content : [];
-        const map = new Map<number, string>();
-        items.forEach(item => {
-          if (!item || typeof item !== 'object') return;
-          const r = item as Record<string, unknown>;
-          const id = Number(r.id ?? r.regionId);
-          const name = String(r.name ?? r.regionName ?? '').trim();
-          if (Number.isFinite(id) && name) map.set(id, name);
-        });
-        setRegionMap(map);
-      })
-      .catch(() => {});
+    let cancelled = false;
+    teamsApi.getRegions(token).then(rows => {
+      if (!cancelled) setRegionMap(new Map(rows.map(row => [row.id, row.name])));
+    }).catch(() => { /* Region IDs remain visible when labels are unavailable. */ });
+    return () => { cancelled = true; };
   }, []);
   const [teamData, setTeamData] = useState<TeamData[] | null>(null);
   const [officeManager, setOfficeManager] = useState<OfficeManager | null>(null);
@@ -197,7 +184,6 @@ const [isDeletingUser, setIsDeletingUser] = useState(false);
     try {
       // Backend totals include admin accounts. Load the scoped directory once,
       // then filter, count, sort and paginate the same eligible employee set.
-      const { teamsApi } = await import('@/lib/teams-api');
       const result = await teamsApi.getEmployees(token, {
         active: true,
         managerId: isManagerUser && employeeId ? Number(employeeId) : undefined,
@@ -295,7 +281,6 @@ const [isDeletingUser, setIsDeletingUser] = useState(false);
   const fetchArchivedEmployees = async () => {
     if (!token) return;
     try {
-      const { teamsApi } = await import('@/lib/teams-api');
       const result = await teamsApi.getEmployees(token, { active: false, excludeAdmins: true });
       setArchivedEmployees(result as unknown as User[]);
     } catch (error) {

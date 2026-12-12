@@ -1,5 +1,6 @@
-import { getApiErrorMessage } from '@/lib/api-error';
-import { toTitleCase } from '@/lib/utils';
+import { getApiErrorMessage } from './api-error.ts';
+import { toTitleCase } from './utils.ts';
+import { validCoordinates } from './employee-locations.ts';
 
 const DASHBOARD_API_BASE_URL = 'http://ec2-18-211-58-135.compute-1.amazonaws.com:8081';
 // Dashboard and common paginated endpoints enforce a maximum page size of 100.
@@ -187,8 +188,9 @@ const readResponseBody = async (response: Response): Promise<unknown> => {
   }
 };
 
-const request = async (path: string, token: string): Promise<unknown> => {
+const request = async (path: string, token: string, signal?: AbortSignal): Promise<unknown> => {
   const response = await fetch(`${DASHBOARD_API_BASE_URL}${path}`, {
+    signal,
     headers: {
       Accept: 'application/json',
       Authorization: `Bearer ${token}`,
@@ -215,6 +217,23 @@ const fetchAllPages = async (
     Array.from({ length: totalPages - 1 }, (_, index) => request(buildPath(index + 1), token)),
   );
   return [first, ...remaining].flatMap(pageItems);
+};
+
+// Keep coordinates from the same saved address. A GPS fix is not a home.
+const employeeHome = (item: Record<string, unknown>) => {
+  const home = nested(item, 'homeLocation', 'houseLocation');
+  const address = nested(item, 'address', 'employeeAddress');
+  for (const [lat, lng] of [
+    [item.houseLatitude, item.houseLongitude],
+    [item.homeLatitude, item.homeLongitude],
+    [home?.latitude, home?.longitude],
+    [address?.latitude, address?.longitude],
+  ]) {
+    const houseLatitude = numberOf(lat);
+    const houseLongitude = numberOf(lng);
+    if (validCoordinates(houseLatitude, houseLongitude)) return { houseLatitude, houseLongitude };
+  }
+  return { houseLatitude: null, houseLongitude: null };
 };
 
 const normalizeEmployee = (value: unknown): DashboardEmployee | null => {
@@ -244,18 +263,7 @@ const normalizeEmployee = (value: unknown): DashboardEmployee | null => {
     city: toTitleCase(stringOf(item.city, item.addressCity, address?.city)),
     state: toTitleCase(stringOf(item.state, item.addressState, address?.state)),
     active: booleanOf(true, item.active, item.isActive),
-    houseLatitude: numberOf(
-      item.houseLatitude,
-      item.homeLatitude,
-      item.latitude,
-      address?.latitude,
-    ),
-    houseLongitude: numberOf(
-      item.houseLongitude,
-      item.homeLongitude,
-      item.longitude,
-      address?.longitude,
-    ),
+    ...employeeHome(item),
     regionIds: numberArrayOf(item.regionIds ?? item.regions),
   };
 };
@@ -475,6 +483,14 @@ export const dashboardApi = {
         const employee = normalizeEmployee(value);
         return employee ? [employee] : [];
       });
+  },
+
+  async getEmployeeHome(token: string, employeeId: number, signal?: AbortSignal) {
+    const profile = sourceRecord(await request(`/api/common/employees/${employeeId}`, token, signal));
+    if (!profile || numberOf(profile.id, profile.employeeId) !== employeeId) {
+      throw new Error('Employee profile does not match the selected employee.');
+    }
+    return employeeHome(profile);
   },
 
   async getRegions(token: string): Promise<DashboardRegion[]> {

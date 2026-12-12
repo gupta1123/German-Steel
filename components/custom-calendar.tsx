@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { formatStatusLabel } from "@/lib/attendance-display";
 import "./custom-calendar.css";
 
 type CalendarStatus = 'full day' | 'half day' | 'absent' | 'paid' | 'activity';
@@ -21,23 +22,6 @@ interface CustomCalendarProps {
   onDateClick: (date: string, employeeName: string) => void;
   employeeName: string;
 }
-
-const formatStatusLabel = (status: string): string => {
-  switch (status) {
-    case 'full day': return 'Full Day';
-    case 'present': return 'Absent'; // Present is treated as Absent per business requirements
-    case 'half day': return 'Half Day';
-    case 'absent': return 'Absent';
-    case 'paid': return 'Paid Leave';
-    case 'activity': return 'Activity';
-    default:
-      return status
-        .split(' ')
-        .filter(Boolean)
-        .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-        .join(' ');
-  }
-};
 
 const CustomCalendar: React.FC<CustomCalendarProps> = ({
   month,
