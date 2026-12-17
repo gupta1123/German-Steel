@@ -1,5 +1,6 @@
 'use client';
 
+import { cancellationBlock } from '@/lib/complaint-status';
 import { useRemovalConfirmation } from '@/components/removal-confirmation-provider';
 import { useAdminRemovalAccess } from '@/components/admin-removal-action';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
@@ -76,6 +77,8 @@ const TASK_STATUSES = [
     { value: 'COMPLETED', label: 'Completed' },
     { value: 'CANCELLED', label: 'Cancelled' },
 ] as const;
+
+const complaintFilters = TASK_STATUSES.filter(option => option.value !== 'CANCELLED');
 
 const normalizeTaskStatus = (status: unknown): SharedTaskStatus => {
     const normalized = String(status ?? '').trim().toUpperCase().replace(/[\s-]+/g, '_');
@@ -203,7 +206,8 @@ const Complaints = () => {
     // Which form is awaiting discard confirmation (form is hidden meanwhile, state preserved)
     const [confirmTarget, setConfirmTarget] = useState<'create' | 'status' | null>(null);
 
-    const statusOptions = TASK_STATUSES.map((option) => option.value);
+    const statusOptions = TASK_STATUSES.map((option) => option.value).filter(status => status !== 'CANCELLED' || canRemove);
+    const [cancellingId, setCancellingId] = useState<number | null>(null);
 
     const { token, userRole, userData, currentUser, teamId, correctedRoleFlags } = useAuth();
     const roleFlags = useMemo(
@@ -395,6 +399,7 @@ const Complaints = () => {
                     }
                     // Migrate legacy UI status labels to exact backend statuses
                     if (merged.status && merged.status !== 'all') merged.status = normalizeTaskStatus(merged.status);
+                    if (merged.status === 'CANCELLED') merged.status = 'all';
                     return merged;
                 });
                 if (typeof saved?.currentPage === 'number') setCurrentPage(saved.currentPage);
@@ -584,8 +589,37 @@ const Complaints = () => {
         setConfirmTarget(null);
     };
 
+    const cancelComplaint = async (task: Task) => {
+        if (!token || !canRemove || cancellationBlock(task.status) || cancellingId !== null ||
+            updatingTaskFields.has(`${task.id}-status`)) return;
+        setCancellingId(task.id);
+        try {
+            const confirmed = await confirmRemoval({
+                title: "Cancel complaint?",
+                description: `Complaint #${task.id} “${task.taskTitle || 'Untitled'}” will be marked cancelled. Its history will be kept.`,
+                label: "Cancel complaint",
+            });
+            if (!confirmed) return;
+            await tasksApi.delete(task.id, token);
+            setTasks(current => current.filter(item => item.id !== task.id));
+            await fetchTasks();
+            toast.success('Complaint cancelled');
+        } catch (error) {
+            const message = error instanceof Error ? error.message : 'Failed to cancel complaint';
+            setErrorMessage(message);
+            toast.error(message);
+        } finally {
+            setCancellingId(null);
+        }
+    };
+
     const confirmStatusUpdate = async () => {
-        if (!token || taskToUpdate === null) return;
+        if (!token || taskToUpdate === null || !selectedTask || cancellationBlock(selectedTask.status)) return;
+        if (selectedStatus === 'CANCELLED') {
+            resetStatusModal();
+            await cancelComplaint(selectedTask);
+            return;
+        }
 
         if (selectedTask && selectedStatus === selectedTask.status) {
             resetStatusModal();
@@ -613,7 +647,11 @@ const Complaints = () => {
         if (updatingTaskFields.has(taskKey)) return;
 
         const originalTask = tasks.find((task) => task.id === taskId);
-        if (!originalTask || originalTask[field] === value) return;
+        if (!originalTask || originalTask[field] === value || cancellingId === taskId) return;
+        if (field === 'status') {
+            if (cancellationBlock(originalTask.status)) return;
+            if (value === 'CANCELLED') return cancelComplaint(originalTask);
+        }
 
         setUpdatingTaskFields((current) => new Set(current).add(taskKey));
         setErrorMessage(null);
@@ -650,21 +688,6 @@ const Complaints = () => {
             });
         }
     };
-
-    const deleteTask = async (taskId: number) => {
-        if (!token || !canRemove) return;
-        if (!(await confirmRemoval({ title: "Cancel complaint?", description: "This item will be marked cancelled. Its history will be kept. Completed items cannot be cancelled.", label: "Cancel item" }))) return;
-        
-        try {
-            await tasksApi.delete(taskId, token);
-            await fetchTasks();
-            toast.success('Complaint cancelled');
-        } catch (error) {
-            console.error('Error deleting task:', error);
-            setErrorMessage(error instanceof Error ? error.message : 'Failed to delete complaint');
-        }
-    };
-
 
     const handleFilterChange = (key: string, value: string) => {
         setFilters((prevFilters) => ({
@@ -803,7 +826,7 @@ const Complaints = () => {
                         </SelectTrigger>
                         <SelectContent>
                             <SelectItem value="all">All Statuses</SelectItem>
-                            {TASK_STATUSES.map((option) => (
+                            {complaintFilters.map((option) => (
                                 <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
                             ))}
                         </SelectContent>
@@ -1050,10 +1073,22 @@ const Complaints = () => {
                                                     <DropdownMenuItem disabled={!task.relatedRecord} onClick={() => handleViewRelatedRecord(task)}>
                                                         <Building className="mr-2 h-4 w-4" /> {task.relatedRecord?.label || 'No linked record'}
                                                     </DropdownMenuItem>
-                                                    <DropdownMenuSeparator />
-                                                    {canRemove && !["COMPLETED", "CANCELLED"].includes(String(task.status).toUpperCase()) && <DropdownMenuItem onClick={() => deleteTask(task.id)} className="text-red-600">
-                                                        <Trash2 className="mr-2 h-4 w-4" /> Cancel Complaint
-                                                    </DropdownMenuItem>}
+                                                    {canRemove && <>
+                                                        <DropdownMenuSeparator />
+                                                        <DropdownMenuItem
+                                                            disabled={!!cancellationBlock(task.status) || cancellingId !== null || updatingTaskFields.has(`${task.id}-status`)}
+                                                            onSelect={() => void cancelComplaint(task)}
+                                                            className="items-start text-destructive data-[disabled]:text-muted-foreground data-[disabled]:opacity-100"
+                                                        >
+                                                            <Trash2 className="mt-0.5 h-4 w-4" />
+                                                            <span>
+                                                                Cancel Complaint
+                                                                {cancellationBlock(task.status) && (
+                                                                    <span className="block text-xs">{cancellationBlock(task.status)}</span>
+                                                                )}
+                                                            </span>
+                                                        </DropdownMenuItem>
+                                                    </>}
                                                 </DropdownMenuContent>
                                             </DropdownMenu>
                                         </div>
@@ -1098,7 +1133,7 @@ const Complaints = () => {
                                                 <Select
                                                     value={task.priority?.toLowerCase() || 'low'}
                                                     onValueChange={(value) => updateTaskField(task.id, 'priority', value)}
-                                                    disabled={updatingTaskFields.has(`${task.id}-priority`)}
+                                                    disabled={cancellingId === task.id || updatingTaskFields.has(`${task.id}-priority`)}
                                                 >
                                                     <SelectTrigger className="h-9 w-full border-emerald-200 bg-emerald-50 px-3 text-xs font-medium capitalize text-emerald-800 shadow-none dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300">
                                                         <SelectValue placeholder="Priority" />
@@ -1116,7 +1151,7 @@ const Complaints = () => {
                                                 <Select
                                                     value={task.status}
                                                     onValueChange={(value) => updateTaskField(task.id, 'status', value)}
-                                                    disabled={updatingTaskFields.has(`${task.id}-status`)}
+                                                    disabled={!!cancellationBlock(task.status) || cancellingId === task.id || updatingTaskFields.has(`${task.id}-status`)}
                                                 >
                                                     <SelectTrigger className={`h-9 w-full px-3 text-xs font-medium shadow-none ${getStatusInfo(task.status).color}`}>
                                                         <SelectValue placeholder="Status" />
@@ -1347,7 +1382,7 @@ const Complaints = () => {
                                 </SelectTrigger>
                                 <SelectContent>
                                     <SelectItem value="all">All Statuses</SelectItem>
-                                    {TASK_STATUSES.map((option) => (
+                                    {complaintFilters.map((option) => (
                                         <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
                                     ))}
                                 </SelectContent>

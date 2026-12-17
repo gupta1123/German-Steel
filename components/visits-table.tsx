@@ -1,9 +1,9 @@
 "use client";
 
+import { formatVisitTime, indiaCalendarToday } from '@/lib/visit-time';
 import { VisitExportButton } from '@/components/visit-export';
-import { loadVisitReportRows } from '@/lib/visit-report';
-import { AdminRemovalAction } from '@/components/admin-removal-action';
-import { adminRemovalPaths } from '@/lib/admin-removals-api';
+import { filteredVisitRows, type VisitFilters } from '@/lib/visit-export';
+import { VisitAdminActions } from '@/components/visit-admin-actions';
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,7 +42,7 @@ import { hasVisitTime, resolveVisitCity, resolveVisitClient, visitsApi, type Vis
 import { format as formatDate } from "date-fns";
 import { useAuth } from "@/components/auth-provider";
 import { getCorrectedRoleFlags } from "@/lib/auth";
-import { formatTimeTo12Hour, formatDateToUserFriendly } from "@/lib/utils";
+import { formatDateToUserFriendly } from "@/lib/utils";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select2";
 import { DateRangeError, isDateRangeInvalid } from "@/components/date-range-error";
 import { isAdminEmployeeRole } from "@/lib/employee-role";
@@ -50,6 +50,7 @@ import { isAdminEmployeeRole } from "@/lib/employee-role";
 const VISITS_TABLE_STORAGE_KEY = "visits.table.state.v2";
 
 type Row = {
+  active?: boolean;
   id: number;
   customerName: string;
   clientKind?: VisitClientKind;
@@ -146,8 +147,8 @@ export default function VisitsTable() {
   const [isStateHydrated, setIsStateHydrated] = useState(false);
   
   // Set default date range to last 7 days
-  const defaultEndDate = new Date();
-  const defaultStartDate = new Date();
+  const defaultEndDate = indiaCalendarToday();
+  const defaultStartDate = new Date(defaultEndDate);
   defaultStartDate.setDate(defaultEndDate.getDate() - 7);
   
   const [startDate, setStartDate] = useState<Date | undefined>(defaultStartDate);
@@ -239,14 +240,14 @@ export default function VisitsTable() {
         };
 
         if (parsed.startDate) {
-          const parsedStart = new Date(parsed.startDate);
+          const parsedStart = new Date(parsed.startDate.length === 10 ? parsed.startDate + 'T00:00:00' : parsed.startDate);
           if (!Number.isNaN(parsedStart.getTime())) {
             setStartDate(parsedStart);
           }
         }
 
         if (parsed.endDate) {
-          const parsedEnd = new Date(parsed.endDate);
+          const parsedEnd = new Date(parsed.endDate.length === 10 ? parsed.endDate + 'T00:00:00' : parsed.endDate);
           if (!Number.isNaN(parsedEnd.getTime())) {
             setEndDate(parsedEnd);
           }
@@ -294,8 +295,8 @@ export default function VisitsTable() {
     }
 
     const payload = {
-      startDate: startDate ? startDate.toISOString() : undefined,
-      endDate: endDate ? endDate.toISOString() : undefined,
+      startDate: startDate ? formatDate(startDate, 'yyyy-MM-dd') : undefined,
+      endDate: endDate ? formatDate(endDate, 'yyyy-MM-dd') : undefined,
       selectedPurpose,
       selectedVisitType,
       selectedExecutive,
@@ -509,31 +510,27 @@ export default function VisitsTable() {
     return () => window.clearTimeout(timer);
   }, [customerName, visitQuery]);
 
+  const visitFilters = useMemo<VisitFilters | null>(() => {
+    if (!isStateHydrated || !startDate || !endDate || dateRangeInvalid) return null;
+    return {
+      from: formatDate(startDate, 'yyyy-MM-dd'),
+      to: formatDate(endDate, 'yyyy-MM-dd'),
+      q: visitQuery,
+      outcome: outcome === 'all' ? undefined : outcome,
+      visitType: selectedVisitType === 'all' ? undefined : selectedVisitType as VisitType,
+      assignedEmployeeId: selectedExecutive === 'all' ? undefined : Number(selectedExecutive),
+    };
+  }, [isStateHydrated, startDate, endDate, dateRangeInvalid, visitQuery, outcome, selectedVisitType, selectedExecutive]);
+
   useEffect(() => {
-    if (!isStateHydrated) return;
-    if (!token) return;
-    if (!startDate || !endDate || dateRangeInvalid) return;
-
-    const startStr = formatDate(startDate, 'yyyy-MM-dd');
-    const endStr = formatDate(endDate, 'yyyy-MM-dd');
-
+    if (!token || !visitFilters) return;
     const controller = new AbortController();
     const run = async () => {
       setIsLoading(true);
       setError(null);
       try {
-        const visitType = selectedVisitType !== 'all' ? (selectedVisitType as VisitType) : undefined;
-        const assignedEmployeeId = selectedExecutive !== 'all' ? Number(selectedExecutive) : undefined;
-
         const response = await visitsApi.getCommonVisits(token, {
-          page: currentPage,
-          size: pageSize,
-          visitType,
-          from: startStr,
-          to: endStr,
-          assignedEmployeeId,
-          q: visitQuery,
-          outcome: outcome === "all" ? undefined : outcome,
+          ...visitFilters, page: currentPage, size: pageSize,
         }, controller.signal);
         if (controller.signal.aborted) return;
 
@@ -542,19 +539,20 @@ export default function VisitsTable() {
           const isNewShape = 'scheduledVisitDate' in anyV || 'visitType' in anyV;
           if (isNewShape) {
             const newV = v as import('@/lib/visits-api').CommonVisitRow;
-            const hasCheckin = hasVisitTime(newV.actualCheckinAt);
-            const hasCheckout = hasVisitTime(newV.actualCheckoutAt);
+            const hasCheckin = hasVisitTime(newV.actualCheckinAt ?? newV.checkinTime);
+            const hasCheckout = hasVisitTime(newV.actualCheckoutAt ?? newV.checkoutTime);
             const status: VisitListStatus = hasCheckin && hasCheckout ? 'Completed' : hasCheckin ? 'Ongoing' : 'Assigned';
             const client = resolveVisitClient(newV);
             const cityValue = resolveVisitCity(newV);
             return {
               id: newV.id,
+              active: newV.active,
               customerName: client.name,
               clientKind: client.kind,
               executive: newV.assignedEmployeeName || (newV as unknown as { employeeName?: string }).employeeName || '—',
               employeeId: newV.assignedEmployeeId,
               date: newV.scheduledVisitDate || (newV as unknown as { visit_date?: string }).visit_date || '',
-              status,
+              status: newV.active === false ? "Cancelled" : status,
               purpose: newV.purpose ?? undefined,
               // Assigned → no times; Ongoing → start only; Completed → both
               visitStart: status === 'Assigned' ? undefined : (newV.actualCheckinAt ?? newV.scheduledStartTime ?? undefined),
@@ -573,11 +571,12 @@ export default function VisitsTable() {
           const legacy = v as unknown as { id: number; storeName: string; employeeName: string; employeeId: number; visit_date: string; checkinTime?: string | null; checkoutTime?: string | null; intent?: number; updatedAt?: string; updatedTime?: string; priority?: string; outcome?: string; feedback?: string; city?: string; state?: string; purpose?: string };
           return {
             id: legacy.id,
+            active: anyV.active !== false,
             customerName: legacy.storeName,
             executive: legacy.employeeName,
             employeeId: legacy.employeeId,
             date: legacy.visit_date,
-            status: deriveVisitStatus(legacy as unknown as Pick<import('@/lib/api').VisitDto, 'checkinTime' | 'checkoutTime'>),
+            status: anyV.active === false ? "Cancelled" : deriveVisitStatus(legacy as unknown as Pick<import('@/lib/api').VisitDto, 'checkinTime' | 'checkoutTime'>),
             purpose: legacy.purpose ?? undefined,
             visitStart: legacy.checkinTime ?? undefined,
             visitEnd: legacy.checkoutTime ?? undefined,
@@ -612,7 +611,7 @@ export default function VisitsTable() {
     };
     void run();
     return () => controller.abort();
-  }, [isStateHydrated, token, startDate, endDate, dateRangeInvalid, selectedVisitType, selectedExecutive, currentPage, pageSize, removalVersion, visitQuery, outcome]);
+  }, [token, visitFilters, currentPage, pageSize, removalVersion]);
 
   // Reset to first page when filters change — server-side filters use new endpoint
   useEffect(() => {
@@ -652,20 +651,15 @@ export default function VisitsTable() {
     return null;
   };
 
-  const exportVisits = <VisitExportButton compact disabled={dateRangeInvalid || !startDate || !endDate} report={{
-    description: 'Choose the columns for all visits matching your current filters, across every page.',
-    employeeName: id => employeeNameById.get(id),
-    load: async () => {
-      if (!token || !startDate || !endDate || dateRangeInvalid) throw new Error('Choose a valid date range.');
-      const from = formatDate(startDate, 'yyyy-MM-dd');
-      const to = formatDate(endDate, 'yyyy-MM-dd');
-      return loadVisitReportRows(page => visitsApi.getCommonVisits(token, {
-        page, size: 100, from, to, q: visitQuery, outcome: outcome === 'all' ? undefined : outcome,
-        visitType: selectedVisitType === 'all' ? undefined : selectedVisitType as VisitType,
-        assignedEmployeeId: selectedExecutive === 'all' ? undefined : Number(selectedExecutive),
-      }));
-    },
-  }} />;
+  const reportSummary = [
+    startDate && endDate && (visitFilters?.from === visitFilters?.to
+      ? format(startDate, 'dd MMM yyyy')
+      : format(startDate, 'dd MMM yyyy') + ' – ' + format(endDate, 'dd MMM yyyy')),
+    employeeOptions.find(option => option.value === selectedExecutive)?.label ?? 'Employee #' + selectedExecutive,
+    VISIT_TYPE_OPTIONS.find(option => option.value === selectedVisitType)?.label,
+    outcome !== 'all' && outcome.replaceAll('_', ' ').toLowerCase().replace('follow up', 'follow-up'),
+    visitQuery && 'Search “' + visitQuery + '”',
+  ].filter(Boolean).join(' · ');
 
   const statusClassName = (status?: string) => {
     if (status === "Completed") return "bg-emerald-50 text-emerald-700 ring-emerald-600/15";
@@ -675,7 +669,24 @@ export default function VisitsTable() {
 
   return (
     <div className="mx-auto w-full max-w-none py-4">
-      <div className="mb-3 flex justify-end"><VisitExportButton /></div>
+      <div className="mb-3 flex flex-wrap justify-end gap-2">
+        <VisitExportButton
+          panel
+          key={JSON.stringify(visitFilters)}
+          disabled={!visitFilters || customerName.trim() !== visitQuery}
+          report={{
+            description: reportSummary,
+            filename: visitFilters && visitFilters.from !== visitFilters.to
+              ? `visits-${visitFilters.from}-to-${visitFilters.to}.csv`
+              : `visits-${visitFilters?.from}.csv`,
+            employeeName: id => employeeNameById.get(id),
+            load: async () => {
+              if (!token || !visitFilters) throw new Error('Choose a valid date range.');
+              return filteredVisitRows(token, visitFilters);
+            },
+          }}
+        />
+      </div>
       {areFiltersVisible ? (
         <>
           <div className="mb-3 flex flex-col gap-2 lg:flex-row lg:items-center">
@@ -771,7 +782,6 @@ export default function VisitsTable() {
               >
                 <Filter className="h-4 w-4" />
               </Button>
-              {exportVisits}
             </div>
           </div>
           <hr className="mb-4 border-border" />
@@ -788,7 +798,6 @@ export default function VisitsTable() {
           >
             <Filter className="h-4 w-4" />
           </Button>
-          {exportVisits}
         </div>
       )}
 
@@ -838,10 +847,10 @@ export default function VisitsTable() {
                     </span>
                   </TableCell>
                   <TableCell><Ellipsis value={visit.purpose} /></TableCell>
-                  <TableCell><Ellipsis value={visit.visitStart ? formatTimeTo12Hour(visit.visitStart) : '—'} /></TableCell>
-                  <TableCell><Ellipsis value={visit.visitEnd ? formatTimeTo12Hour(visit.visitEnd) : '—'} /></TableCell>
+                  <TableCell><Ellipsis value={visit.visitStart ? formatVisitTime(visit.visitStart) : '—'} /></TableCell>
+                  <TableCell><Ellipsis value={visit.visitEnd ? formatVisitTime(visit.visitEnd) : '—'} /></TableCell>
                   <TableCell><div className="flex items-center gap-1">
-                    <AdminRemovalAction endpoint={adminRemovalPaths.visit(visit.id)} label="Cancel visit" name={`${visit.customerName} · ${visit.date} · Visit #${visit.id}`} description="Cancel this visit and keep its history. Linked tasks will be cancelled. Active expenses linked to this visit must be archived first." onRemoved={onVisitRemoved} />
+                    <VisitAdminActions visit={visit} name={`${visit.customerName} · ${visit.executive} · ${visit.date} · Visit #${visit.id}`} onCompleted={() => setRemovalVersion(value => value + 1)} onRemoved={onVisitRemoved} compact />
                     <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => handleViewDetails(visit.id)} disabled={navigatingVisitId !== null}>
                       {navigatingVisitId === visit.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "View"}
                     </Button>
@@ -884,11 +893,11 @@ export default function VisitsTable() {
                   <div className="mt-3 grid grid-cols-2 gap-2 border-t pt-3 text-xs">
                     <div><span className="text-muted-foreground">Purpose</span><p className="truncate font-medium">{visit.purpose ?? '—'}</p></div>
                     <div><span className="text-muted-foreground">City</span><p className="truncate font-medium">{visit.city ?? '—'}</p></div>
-                    <div><span className="text-muted-foreground">Start</span><p className="font-medium">{visit.visitStart ? formatTimeTo12Hour(visit.visitStart) : '—'}</p></div>
-                    <div><span className="text-muted-foreground">End</span><p className="font-medium">{visit.visitEnd ? formatTimeTo12Hour(visit.visitEnd) : '—'}</p></div>
+                    <div><span className="text-muted-foreground">Start</span><p className="font-medium">{visit.visitStart ? formatVisitTime(visit.visitStart) : '—'}</p></div>
+                    <div><span className="text-muted-foreground">End</span><p className="font-medium">{visit.visitEnd ? formatVisitTime(visit.visitEnd) : '—'}</p></div>
                   </div>
                 )}
-                <div className="mt-3 flex justify-end gap-1"><AdminRemovalAction endpoint={adminRemovalPaths.visit(visit.id)} label="Cancel visit" name={`${visit.customerName} · ${visit.date} · Visit #${visit.id}`} description="Cancel this visit. Linked tasks will be cancelled; active linked expenses must be archived first." onRemoved={onVisitRemoved} compact={false} />
+                <div className="mt-3 flex justify-end gap-1"><VisitAdminActions visit={visit} name={`${visit.customerName} · ${visit.executive} · ${visit.date} · Visit #${visit.id}`} onCompleted={() => setRemovalVersion(value => value + 1)} onRemoved={onVisitRemoved} />
                   <Button variant="outline" size="sm" className="h-7 px-3 text-xs" onClick={() => handleViewDetails(visit.id)} disabled={navigatingVisitId !== null}>
                     {navigatingVisitId === visit.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "View details"}
                   </Button>

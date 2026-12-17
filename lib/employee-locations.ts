@@ -118,6 +118,8 @@ export function journeyLocationMarkers(visits: JourneyPoint[], start: string, en
 }
 
 interface TrackingPoint {
+  visitId?: number;
+  customerName?: string;
   id: number | string;
   employeeId: number;
   latitude: number;
@@ -142,6 +144,8 @@ export function trackingLocationMarkers(points: TrackingPoint[]) {
   ordered.forEach((point, index) => {
     if (!validCoordinates(point.latitude, point.longitude)) return;
     const capturedAt = locationTimestamp(point.capturedAt);
+    const visit = point.provider === 'CHECKIN' || point.provider === 'CHECKOUT';
+    const event = point.provider === 'CHECKIN' ? 'Check-in' : 'Check-out';
     const details = [
       `Recorded: ${formatLocationTime(capturedAt)}`,
       ...(point.accuracyMeters != null ? [`Accuracy: ${point.accuracyMeters} m`] : []),
@@ -150,14 +154,15 @@ export function trackingLocationMarkers(points: TrackingPoint[]) {
     markers.push({
       id: `tracking-${point.id}`,
       employeeId: point.employeeId,
-      name: `Tracking point ${index + 1}`,
+      name: visit ? point.customerName || 'Customer visit' : `Tracking point ${index + 1}`,
+      visitId: point.visitId,
       lat: Number(point.latitude),
       lng: Number(point.longitude),
-      type: 'tracking',
+      type: visit ? 'visit' : 'tracking',
       order: index + 1,
       updatedAt: capturedAt,
       coordinateSource: point.provider || 'GPS',
-      subtitle: formatLocationTime(capturedAt),
+      subtitle: visit ? event : formatLocationTime(capturedAt),
       tooltipLines: details,
     });
   });
@@ -176,4 +181,63 @@ export function groupNearbyPoints<T extends { x: number; y: number }>(points: T[
     }
   }
   return groups;
+}
+
+/** IST has a fixed offset. Use the business day regardless of browser timezone. */
+export function locationDay(timestamp?: number | null): string {
+  return timestamp == null || !Number.isFinite(timestamp)
+    ? '' : new Date(timestamp + 330 * 60000).toISOString().slice(0, 10);
+}
+
+// A trail contains periodic GPS samples and two possible events per visit.
+export function visitLocationMarkers(points: TrackingPoint[], start: string, end: string) {
+  const visits = new Map<number, TrackingPoint>();
+  for (const point of points) {
+    if (point.visitId == null || (point.provider !== 'CHECKIN' && point.provider !== 'CHECKOUT')) continue;
+    const day = locationDay(locationTimestamp(point.capturedAt));
+    if (day < start || day > end) continue;
+    const previous = visits.get(point.visitId);
+    if (!previous || !validCoordinates(previous.latitude, previous.longitude)
+      || (previous.provider === 'CHECKOUT' && point.provider === 'CHECKIN' && validCoordinates(point.latitude, point.longitude))) {
+      visits.set(point.visitId, point);
+    }
+  }
+  return trackingLocationMarkers([...visits.values()]);
+}
+
+// Anchor each group at a real fix. A chain of nearby points must not swallow a whole route.
+export function clusterLocations<T extends { x: number; y: number }>(points: T[], distance = 50) {
+  const groups: T[][] = [];
+  for (const point of points) {
+    const match = groups.find(([anchor]) => Math.hypot(point.x - anchor.x, point.y - anchor.y) < distance);
+    if (match) match.push(point);
+    else groups.push([point]);
+  }
+  return groups;
+}
+
+// The visit day changes only the visits. Home and latest GPS are reference pins.
+export function employeeMapPoints(employeeId: number | undefined, latest: LocationMarker | undefined,
+  home: LocationMarker | undefined, visits: LocationMarker[], day: string) {
+  const pins = [latest, home].filter((pin): pin is LocationMarker =>
+    pin != null && employeeId != null && pin.employeeId === employeeId);
+  const filtered = visits.filter(pin => pin.type === 'visit' && pin.employeeId === employeeId &&
+    (day === 'all' || locationDay(pin.updatedAt) === day));
+  return { pins: [...pins, ...filtered], visitCount: filtered.length };
+}
+
+// Use only captured GPS fixes. Visit check-ins, home and the latest-location
+// reference pin must never add extra legs to a journey.
+export function journeyDays(history: TrackingPoint[], employeeId: number, start: string, end: string) {
+  const days = new Map<string, LocationMarker[]>();
+  const fixes = history.filter(point => point.employeeId === employeeId && point.visitId == null
+    && point.provider !== 'CHECKIN' && point.provider !== 'CHECKOUT');
+  for (const marker of trackingLocationMarkers(fixes).markers) {
+    const day = locationDay(marker.updatedAt);
+    if (!day || day < start || day > end) continue;
+    const points = days.get(day) ?? [];
+    points.push(marker);
+    days.set(day, points);
+  }
+  return days;
 }

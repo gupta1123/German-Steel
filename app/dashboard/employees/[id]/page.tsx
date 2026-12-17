@@ -1,5 +1,7 @@
 "use client";
 
+import { format as calendarDate } from 'date-fns';
+import { indiaCalendarToday } from '@/lib/visit-time';
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { EmployeeDetailView } from "@/components/employee-detail-view";
@@ -96,11 +98,11 @@ export default function EmployeeDetail() {
   useEffect(() => {
     if (!token || !employee) return;
     let cancelled = false;
-    const now = new Date();
-    const to = now.toISOString().slice(0, 10);
+    const now = indiaCalendarToday();
+    const to = calendarDate(now, 'yyyy-MM-dd');
     const from30 = new Date(now);
     from30.setDate(from30.getDate() - 30);
-    const from30Str = from30.toISOString().slice(0, 10);
+    const from30Str = calendarDate(from30, 'yyyy-MM-dd');
     const monthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
     const monthEnd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()).padStart(2, "0")}`;
 

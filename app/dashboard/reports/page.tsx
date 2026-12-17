@@ -1,5 +1,6 @@
 'use client';
 
+import { indiaCalendarToday, indiaDayKey, visitInstant } from '@/lib/visit-time';
 import React, { useState, useEffect, useMemo } from 'react';
 import { getEmployeeRoleCategory } from '@/lib/employee-role';
 import { useAuth } from '@/components/auth-provider';
@@ -209,7 +210,7 @@ const ReportsPage: React.FC = () => {
     }, [token, userRole, currentUser, userData?.employeeId]);
 
     useEffect(() => {
-        const now = new Date();
+        const now = indiaCalendarToday();
         let startDt: Date | undefined, endDt: Date | undefined;
         switch (rangeSelect) {
             case 'last-7-days': endDt = new Date(now); startDt = new Date(now); startDt.setDate(now.getDate() - 6); break;
@@ -562,8 +563,8 @@ const ReportsPage: React.FC = () => {
                                                 {visitDetails
                                                     .slice()
                                                     .sort((a, b) => {
-                                                        const dateA = new Date(a.lastVisited).getTime();
-                                                        const dateB = new Date(b.lastVisited).getTime();
+                                                        const dateA = visitInstant(a.lastVisited);
+                                                        const dateB = visitInstant(b.lastVisited);
                                                         return dateB - dateA;
                                                     })
                                                     .map((detail, index) => (
@@ -578,7 +579,7 @@ const ReportsPage: React.FC = () => {
                                                             <TableCell>{formatCityLabel(detail.city)}</TableCell>
                                                             <TableCell>{detail.taluka}</TableCell>
                                                             <TableCell>{detail.state}</TableCell>
-                                                            <TableCell>{dayjs(detail.lastVisited).format('MMM DD, YYYY')}</TableCell>
+                                                            <TableCell>{dayjs(indiaDayKey(detail.lastVisited)).format('MMM DD, YYYY')}</TableCell>
                                                             <TableCell>{detail.visitCount}</TableCell>
                                                             <TableCell>
                                                                 {(() => {

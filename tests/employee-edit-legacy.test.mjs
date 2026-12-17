@@ -67,7 +67,7 @@ test('Employee Edit wizard uses documented contracts and separates credentials',
   assert.match(wizardContent, /teamsApi\.getEmployeeById\(token, Number\(employeeId\)\)/);
   assert.match(wizardContent, /teamsApi\.updateEmployeeRegions\(token, employeeId, selectedRegionIds\)/);
   const edit = wizardContent.slice(wizardContent.indexOf('const profilePayload'), wizardContent.indexOf('toast.success("Employee updated"'));
-  assert.ok(edit.includes('JSON.stringify(profilePayload)'));
+  assert.ok(edit.includes('teamsApi.updateEmployeeProfile(token, employeeId, profilePayload)'));
   assert.doesNotMatch(edit, /password|userName|userRole|designation/i);
   assert.ok(!wizardContent.includes('API.getEmployeeById'), 'Should not use legacy getById for profile');
 });

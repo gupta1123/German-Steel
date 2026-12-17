@@ -258,7 +258,9 @@ const getTaskTypePage = async (
   const visibleTasks = await getAllVisibleTasks(token, params);
   const priority = opts.priority?.trim().toUpperCase();
   const matchingTasks = visibleTasks.filter((task) =>
-    task.taskType === taskType && (!priority || priority === 'ALL' || task.priority === priority),
+    task.taskType === taskType &&
+    (taskType !== 'COMPLAINT' || task.status !== 'CANCELLED') &&
+    (!priority || priority === 'ALL' || task.priority === priority),
   );
   const totalElements = matchingTasks.length;
   const totalPages = Math.ceil(totalElements / size);
@@ -285,7 +287,8 @@ const getTaskTypePage = async (
         return task;
       }
     }));
-    content.push(...details);
+    // A complaint may be cancelled between the list and detail requests.
+    content.push(...details.filter(task => taskType !== 'COMPLAINT' || task.status !== 'CANCELLED'));
   }
 
   return {

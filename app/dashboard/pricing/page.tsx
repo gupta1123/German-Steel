@@ -3,7 +3,7 @@
 import { AdminRemovalAction } from '@/components/admin-removal-action';
 import { adminRemovalPaths } from '@/lib/admin-removals-api';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, RefreshCw, Search, X, MapPin, Layers3, UserRound, ChevronLeft, ChevronRight, Edit3, Loader2, Plus } from 'lucide-react';
+import { Download, BarChart3, RefreshCw, Search, X, MapPin, Layers3, UserRound, ChevronLeft, ChevronRight, Edit3, Loader2, Plus } from 'lucide-react';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { useAuth } from '@/components/auth-provider';
@@ -11,10 +11,12 @@ import { getErrorMessage } from '@/lib/api-error';
 import { RetailAPI, resolvePricingOfficerName, type CompetitorBrand, type RetailDistrict, type RetailEmployee, type RetailPinCode, type RetailPricing, type RetailPricingPayload, type RetailSalesRegion } from '@/lib/retail-api';
 import { getCorrectedRoleFlags } from '@/lib/auth';
 import { Button } from '@/components/ui/button';
-import { AdminRemovalHistory } from '@/components/admin-removal-history';
 import { BrandMark, PricingInsights, money } from '@/components/pricing-insights';
+import { PricingCompare } from '@/components/pricing-compare';
+import { PricingMarket } from '@/components/pricing-market';
+import { downloadCsv } from '@/lib/csv';
 import { PricingPeriod } from '@/components/pricing-period';
-import { filterPrices, lastDays, loadPricing, noFilters, priceKeys, priceLabels, priceReport, pricingToday as today, type PriceFilters, type PriceRange, type PriceRow } from '@/lib/pricing-report';
+import { pricingCsv, previousPeriod, explorerRows, type PriceComparison, lastDays, loadPricing, noFilters, priceKeys, priceLabels, priceReport, pricingToday as today, type PriceFilters, type PriceRange, type PriceRow } from '@/lib/pricing-report';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -39,12 +41,15 @@ export default function PricingPage() {
     () => getCorrectedRoleFlags(userRole, currentUser, correctedRoleFlags, teamId),
     [userRole, currentUser, correctedRoleFlags, teamId],
   );
+  const [previous, setPrevious] = useState<RetailPricing[] | null>(null);
+  const [comparisonError, setComparisonError] = useState(false);
   const [rows, setRows] = useState<RetailPricing[]>([]);
   const [brands, setBrands] = useState<CompetitorBrand[]>([]);
   const [employees, setEmployees] = useState<RetailEmployee[]>([]);
   const pricingRows = useMemo(() => rows.map((row) => ({ ...row, officerName: resolvePricingOfficerName(row, employees) })), [rows, employees]);
   const [range, setRange] = useState(() => lastDays(7));
   const [filters, setFilters] = useState<PriceFilters>(noFilters);
+  const [comparison,setComparison] = useState<PriceComparison>(null);
   const [selectedLabels, setSelectedLabels] = useState(noFilters);
   const [revision, setRevision] = useState(0);
   const [loadError, setLoadError] = useState('');
@@ -69,7 +74,10 @@ export default function PricingPage() {
     };
     return { brand: forKey('brand'), city: forKey('city'), officer: forKey('officer') };
   }, [pricingRows]);
-  const filtered = useMemo(() => filterPrices(pricingRows, filters), [pricingRows, filters]);
+  const filtered = useMemo(() => explorerRows(pricingRows, filters, comparison), [pricingRows, filters, comparison]);
+  const priorRows = useMemo(() => previous && explorerRows(previous.map(row => ({
+    ...row, officerName: resolvePricingOfficerName(row, employees),
+  })), filters, comparison), [previous, employees, filters, comparison]);
   const report = useMemo(() => priceReport(filtered), [filtered]);
   const sorted = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -80,15 +88,28 @@ export default function PricingPage() {
     if (sort === 'oldest') return [...matches].reverse();
     return [...matches].sort((a, b) => (a.pricePerTon - b.pricePerTon) * (sort === 'lowest' ? 1 : -1));
   }, [filtered, sort, search]);
+  const exportRecords = () => {
+    const csv = pricingCsv(sorted);
+    downloadCsv(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }), `pricing-${range.from}-${range.to}.csv`);
+  };
   const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
   const currentPage = Math.min(page, totalPages - 1);
   const start = currentPage * pageSize;
-  const hasFilters = Boolean(filters.brand || filters.officer || filters.city);
+  const hasFilters = Boolean(filters.brand || filters.officer || filters.city || comparison);
   const resetTable = () => { setPage(0); setExpanded(null); };
-  const changeFilters = (next: PriceFilters) => { setFilters(next); setSearch(''); resetTable(); };
+  const changeFilters = (next: PriceFilters, compare: PriceComparison = null) => { setComparison(compare); setFilters(next); setSearch(''); resetTable(); };
   const selectFilter = (key: keyof PriceFilters, value: string) => {
     setSelectedLabels({ ...selectedLabels, [key]: options[key].find(option => option.value === value)?.label || value });
-    changeFilters({ ...filters, [key]: value });
+    changeFilters({ ...filters, [key]: value }, comparison?.by===key?null:comparison);
+  };
+  const compare = (next: PriceComparison) => {
+    changeFilters(next ? {...filters,[next.by]:''} : filters,next);
+  };
+  const selectMarket = (brand: string, city: string) => {
+    setSelectedLabels({ ...selectedLabels, brand: options.brand.find(b=>b.value===brand)?.label || brand,
+      city: options.city.find(c=>c.value===city)?.label || city });
+    changeFilters({ ...filters, brand, city });
+
   };
   const changeRange = (next: PriceRange) => { setRange(next); setSearch(''); resetTable(); };
   const refresh = () => { setRevision(value => value + 1); setExpanded(null); };
@@ -116,6 +137,19 @@ export default function PricingPage() {
     });
     return () => controller.abort();
   }, [token, range, revision]);
+
+  useEffect(() => {
+    if (!token || !roleFlags.isAdmin) return;
+    const controller = new AbortController();
+    setPrevious(null);
+    setComparisonError(false);
+    loadPricing(token, previousPeriod(range), controller.signal).then(result => {
+      if (!controller.signal.aborted) setPrevious(result);
+    }).catch(() => {
+      if (!controller.signal.aborted) setComparisonError(true);
+    });
+    return () => controller.abort();
+  }, [token, roleFlags.isAdmin, range, revision]);
 
   useEffect(() => {
     if (!token) return;
@@ -246,9 +280,12 @@ export default function PricingPage() {
 
   return <div className="min-w-0 space-y-4 pb-5">
     <section aria-label="Pricing filters" className="flex flex-col gap-3 min-[1130px]:flex-row min-[1130px]:items-center min-[1130px]:justify-between">
-      <div className="grid min-w-0 flex-1 grid-cols-2 gap-2.5 lg:grid-cols-[1.25fr_0.95fr_0.95fr_1.25fr] xl:max-w-[815px]">
-        <PricingPeriod range={range} onChange={changeRange} />
+      <div className="grid min-w-0 flex-1 grid-cols-2 gap-2.5 lg:grid-cols-4 xl:max-w-[830px]">
+        {!roleFlags.isAdmin && <PricingPeriod range={range} onChange={changeRange} />}
         {filterTypes.map(({ key, icon: Icon, label, placeholder }) => {
+          if (comparison?.by===key) return <button type="button" key={key} onClick={()=>compare(null)}
+            className="flex h-10 items-center justify-between rounded-lg border border-teal-600/40 bg-teal-500/10 px-3 text-xs font-medium"
+            aria-label="End comparison">{comparison.items.length} {key==='brand'?'brands':'cities'} <X size={15}/></button>;
           const choices = options[key];
           const value = filters[key];
           const available = !value || choices.some(option => option.value === value);
@@ -262,20 +299,24 @@ export default function PricingPage() {
               contentClassName="w-[max(220px,var(--radix-popover-trigger-width))]" />
           </div>;
         })}
+        {roleFlags.isAdmin && <PricingCompare rows={pricingRows} filters={filters} comparison={comparison} apply={compare}/>}
       </div>
       <div className="flex items-center justify-end gap-2">
+        {roleFlags.isAdmin && <Button variant="outline" className="h-10 rounded-lg text-xs" disabled={loading || !sorted.length || !!loadError}
+          title="Download matching price records from all pages" onClick={exportRecords}><Download />Export CSV</Button>}
         <Button size="icon" variant="ghost" aria-label="Refresh prices" title="Refresh prices" className="h-10 w-10 rounded-lg border bg-card text-muted-foreground shadow-sm"
           disabled={loading} onClick={refresh}><RefreshCw className={loading ? 'animate-spin' : ''} /></Button>
         <Button className="h-10 flex-1 rounded-lg px-4 text-[13px] shadow-sm sm:flex-none" onClick={openCreate}><Plus />Record price</Button>
       </div>
     </section>
+    {roleFlags.isAdmin && !loading && !report && <div className="max-w-[220px]"><PricingPeriod range={range} onChange={changeRange}/></div>}
     {hasFilters && <div className="flex items-center justify-between text-xs">
       <p className="text-muted-foreground">{loading ? 'Loading prices…' : `${filtered.length} of ${rows.length} matching observations`}</p>
       <button className="font-medium underline underline-offset-4" onClick={() => changeFilters(noFilters)}>Clear filters</button>
     </div>}
     {saveSuccess && <p role="status" className="rounded-md border border-emerald-600/30 bg-emerald-600/10 px-3 py-2 text-sm">{saveSuccess}</p>}
     {loading ? <div className="space-y-4" role="status" aria-label="Loading pricing report">
-      <div className="grid gap-4 min-[1120px]:grid-cols-[1.3fr_1fr]"><Skeleton className="h-[420px] rounded-2xl bg-[#0c3037]" /><Skeleton className="h-[420px] rounded-2xl" /></div>
+      <Skeleton className="h-[470px] rounded-2xl bg-[#0c3037]" />
       <Skeleton className="h-56 rounded-2xl" />
     </div> : loadError ? <div role="alert" className="rounded-xl border bg-card px-4 py-10 text-center text-sm">
       <p className="font-medium">Could not load the full pricing report</p>
@@ -285,17 +326,23 @@ export default function PricingPage() {
       <span className="rounded-2xl border border-teal-200/20 bg-teal-200/10 p-3 text-teal-200"><BarChart3 className="h-6 w-6" /></span>
       <h2 className="mt-5 text-xl font-semibold tracking-tight normal-case">{hasFilters ? 'No matching prices' : 'No prices recorded for these dates'}</h2>
       <p className="mt-2 text-sm text-slate-300">{hasFilters ? 'Clear the filters or choose a different period.' : 'Choose another period or record a price to start comparing.'}</p>
+      {roleFlags.isAdmin && priorRows && priorRows.length > 0 && <p className="mt-2 text-sm text-teal-200">
+        The previous period had {priorRows.length} matching prices across {new Set(priorRows.map(priceKeys.city)).size} cities.
+      </p>}
       <div className="mt-5 flex flex-wrap justify-center gap-2">
         {hasFilters ? <Button variant="secondary" size="sm" onClick={() => changeFilters(noFilters)}>Show all prices</Button>
           : [30, 90].map(days => <Button key={days} size="sm" variant="ghost" className="border border-white/20 bg-white/10 text-white hover:bg-white/20 hover:text-white"
             disabled={range.from === lastDays(days).from && range.to === today()} onClick={() => changeRange(lastDays(days))}>Last {days} days</Button>)}
       </div>
     </div> : <>
-      {report && <PricingInsights report={report} range={range} onRange={changeRange} onSelect={selectFilter} />}
+      {report && (roleFlags.isAdmin ?
+        <PricingMarket key={JSON.stringify([filters,comparison])} rows={filtered} previous={priorRows} comparisonError={comparisonError} report={report}
+          range={range} comparison={comparison} onCompare={compare} onRange={changeRange} onSelect={selectFilter} onMarket={selectMarket} /> :
+        <PricingInsights report={report} range={range} onRange={changeRange} onSelect={selectFilter} />)}
       {filtered.length !== (report?.count || 0) && <p className="text-xs text-muted-foreground">Missing or invalid prices are excluded from comparisons.</p>}
     </>}
 
-    {!loading && !loadError && filtered.length > 0 ? <section className="overflow-hidden rounded-2xl border bg-card shadow-sm">
+    {!loading && !loadError && filtered.length > 0 ? <section id="price-records" className="scroll-mt-20 overflow-hidden rounded-2xl border bg-card shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-5">
         <div className="min-w-0">
           <h2 className="flex items-center gap-2 text-base font-semibold tracking-tight normal-case">Recorded prices
@@ -319,7 +366,6 @@ export default function PricingPage() {
               <SelectItem value="lowest">Lowest price</SelectItem><SelectItem value="highest">Highest price</SelectItem>
             </SelectContent>
           </Select>}
-          <div className="ml-auto [&>button]:h-9 [&>button]:rounded-lg [&>button]:shadow-none"><AdminRemovalHistory recordType="PRICING" /></div>
         </div>
       </div>
       {!sorted.length ? <div className="border-t p-8 text-center text-sm text-muted-foreground">No records match your search.</div> : <>
@@ -386,7 +432,7 @@ export default function PricingPage() {
           </div>
         </div>
       </>}
-    </section> : <div className="flex justify-end"><AdminRemovalHistory recordType="PRICING" /></div>}
+    </section> : null}
 
     <Sheet open={sheetOpen} onOpenChange={(open) => !saving && setSheetOpen(open)}><SheetContent className="flex w-full flex-col bg-card sm:max-w-xl"><SheetHeader className="border-b pb-4"><SheetTitle>{editing ? 'Edit pricing observation' : 'Record pricing observation'}</SheetTitle><SheetDescription>{editing ? 'Update the competitor price observation details.' : 'Fill in the brand, price, market and date to record a new competitor price observation.'}</SheetDescription></SheetHeader><form noValidate onSubmit={(e) => { e.preventDefault(); void save(); }} className="flex min-h-0 flex-1 flex-col"><div className="grid min-h-0 flex-1 content-start gap-5 overflow-y-auto px-1 py-3 sm:grid-cols-2 [&_label]:text-xs [&_label]:text-muted-foreground">
       <div className="sm:col-span-2"><Label htmlFor="pricing-brand">Competitor brand *</Label><Select value={form.competitorBrandId ? String(form.competitorBrandId) : ''} onValueChange={(value) => setForm({ ...form, competitorBrandId: Number(value) })}><SelectTrigger id="pricing-brand" aria-required="true" aria-invalid={!form.competitorBrandId} className={`mt-1 w-full${!form.competitorBrandId ? ' border-destructive' : ''}`}><SelectValue placeholder="Select brand" /></SelectTrigger><SelectContent>{brands.map((brand) => <SelectItem key={brand.id} value={String(brand.id)}>{brand.name}</SelectItem>)}</SelectContent></Select></div>

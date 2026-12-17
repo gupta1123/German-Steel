@@ -82,10 +82,12 @@ export const hasAdminSetupPrivileges = (userRole: string | null, currentUser?: C
   isAdminSetupRoleValue(userRole) || (currentUser?.authorities ?? []).some((authority) => isAdminSetupRoleValue(authority.authority))
 );
 
-export const canManageEmployeeAssignments = (role: string | null, user?: CurrentUserDto | null) =>
+export const canWriteCommonRecords = (role: string | null, user?: CurrentUserDto | null) =>
   (user?.accountAuthorities ?? [role, ...(user?.authorities ?? []).map(entry => entry.authority)]).some(value =>
     ['ADMIN', 'ROLE_ADMIN', 'MANAGER', 'ROLE_MANAGER', 'SCOPE_ALL_ZONES_ALL_MODULES'].includes(normalizeRoleValue(value) ?? '')
   );
+
+export const canManageEmployeeAssignments = canWriteCommonRecords;
 
 export const getCorrectedRoleFlags = (
   userRole: string | null,

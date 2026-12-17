@@ -1,7 +1,8 @@
 "use client";
 
 import { AdminRemovalAction } from '@/components/admin-removal-action';
-import { adminRemovalPaths } from '@/lib/admin-removals-api';
+import { VisitAdminActions } from '@/components/visit-admin-actions';
+import { adminRemovalPaths, hasAdminRemovalRole } from '@/lib/admin-removals-api';
 import { RecordFileManager } from '@/components/record-file-manager';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useParams } from 'next/navigation';
@@ -51,7 +52,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatCityLabel } from "@/lib/city-options";
-import { format, parseISO } from "date-fns";
+import { formatVisitTime as fmtTime, visitInstant, visitParts } from '@/lib/visit-time';
 import {
   Table,
   TableBody,
@@ -91,6 +92,7 @@ type Metric = {
 };
 
 type VisitDetail = {
+  active?: boolean;
   id: number;
   storeName: string;
   visitType?: string;
@@ -540,16 +542,9 @@ export default function VisitDetailPage() {
     return linkedId == null || Number(linkedId) === Number(visitId);
   });
 
-  // date-fns format throws RangeError on invalid dates — never crash the timeline.
-  const formatNoteDate = (value: unknown): string => {
-    if (typeof value !== 'string' || !value.trim()) return '';
-    try {
-      const date = new Date(value);
-      if (Number.isNaN(date.getTime())) return '';
-      return format(date, "MMM dd, yyyy");
-    } catch {
-      return '';
-    }
+  const formatNoteDate = (value: unknown) => {
+    const date = typeof value === 'string' ? visitParts(value).date : undefined;
+    return date ? formatDay(date) : '';
   };
   const [metrics, setMetrics] = useState<Metric[]>([]);
   const [brandProCons, setBrandProCons] = useState<BrandProCon[]>([]);
@@ -782,6 +777,7 @@ export default function VisitDetailPage() {
 
   // Helper functions
   const getOutcomeStatus = (visit: VisitDetail | null): { emoji: React.ReactNode; status: string; color: string; isOngoing: boolean } => {
+    if (visit?.active === false) return { emoji: '', status: 'Cancelled', color: 'bg-muted text-muted-foreground', isOngoing: false };
     if (visit?.checkinTime && visit?.checkoutTime) {
       return { emoji: '✅', status: 'Completed', color: 'bg-teal-100 text-teal-800', isOngoing: false };
     } else if (visit?.checkoutTime) {
@@ -910,6 +906,8 @@ export default function VisitDetailPage() {
       const api = new API();
       const legacy = visitData as unknown as VisitDto & Record<string, unknown>;
       const client = resolveVisitClient(visitData);
+      const checkin = visitParts(visitData.actualCheckinAt, legacy.checkinDate, legacy.checkinTime);
+      const checkout = visitParts(visitData.actualCheckoutAt, legacy.checkoutDate, legacy.checkoutTime);
       setVisitDetail({
         id: visitData.id,
         storeName: client.name,
@@ -930,10 +928,6 @@ export default function VisitDetailPage() {
         employeeId: visitData.assignedEmployeeId || (legacy.employeeId as number) || 0,
         checkinLatitude: (legacy.checkinLatitude as number) || undefined,
         checkinLongitude: (legacy.checkinLongitude as number) || undefined,
-        checkinTime: visitData.actualCheckinAt ? new Date(visitData.actualCheckinAt).toISOString().split('T')[1]?.slice(0, 5) : (legacy.checkinTime as string) || undefined,
-        checkinDate: visitData.actualCheckinAt ? visitData.actualCheckinAt.split('T')[0] : (legacy.checkinDate as string) || undefined,
-        checkoutTime: visitData.actualCheckoutAt ? new Date(visitData.actualCheckoutAt).toISOString().split('T')[1]?.slice(0, 5) : (legacy.checkoutTime as string) || undefined,
-        checkoutDate: visitData.actualCheckoutAt ? visitData.actualCheckoutAt.split('T')[0] : (legacy.checkoutDate as string) || undefined,
         hasGift: (legacy.hasGift as boolean) || false,
         giftName: (legacy.giftName as string) || null,
         giftQuantity: (legacy.giftQuantity as number) || null,
@@ -941,17 +935,13 @@ export default function VisitDetailPage() {
         attachmentResponse: (legacy.attachmentResponse as VisitAttachmentResponse[]) || [],
         // keep raw for downstream mapping
         ...(visitData as unknown as object),
+        checkinTime: checkin.time,
+        checkinDate: checkin.date,
+        checkoutTime: checkout.time,
+        checkoutDate: checkout.date,
       } as VisitDetail);
 
-      const actualCheckinAt = (visitData as unknown as Record<string, unknown>).actualCheckinAt as string | undefined || (visitData as unknown as Record<string, unknown>).checkinDate as string | undefined;
-      const actualCheckoutAt = (visitData as unknown as Record<string, unknown>).actualCheckoutAt as string | undefined || (visitData as unknown as Record<string, unknown>).checkoutDate as string | undefined;
-      if (actualCheckinAt) {
-        const cDate = actualCheckinAt.split('T')[0] || '';
-        const cTime = actualCheckinAt.includes('T') ? actualCheckinAt.split('T')[1]?.slice(0, 5) || '' : '';
-        const oDate = actualCheckoutAt ? actualCheckoutAt.split('T')[0] || '' : '';
-        const oTime = actualCheckoutAt && actualCheckoutAt.includes('T') ? actualCheckoutAt.split('T')[1]?.slice(0, 5) || '' : '';
-        calculateVisitDuration(cDate, cTime, oDate, oTime);
-      }
+      calculateVisitDuration(checkin.date, checkin.time, checkout.date, checkout.time);
 
       setIsLoading(false);
 
@@ -1032,13 +1022,11 @@ export default function VisitDetailPage() {
                   ? (body as Record<string, unknown>).content as unknown[]
                   : [];
               const textOf = (v: unknown): string => (typeof v === 'string' ? v : '');
-              const splitDate = (iso: string): string => (iso.includes('T') ? iso.split('T')[0] : iso);
-              const splitTime = (iso: string): string => (iso.includes('T') ? iso.split('T')[1]?.slice(0, 5) ?? '' : iso);
               return items.flatMap((entry) => {
                 const row = (entry ?? {}) as Record<string, unknown>;
                 if (typeof row.id !== 'number' && typeof row.id !== 'string') return [];
-                const checkin = textOf(row.actualCheckinAt);
-                const checkout = textOf(row.actualCheckoutAt);
+                const checkin = visitParts(textOf(row.actualCheckinAt), textOf(row.checkinDate), textOf(row.checkinTime));
+                const checkout = visitParts(textOf(row.actualCheckoutAt), textOf(row.checkoutDate), textOf(row.checkoutTime));
                 const clientName = textOf(row.retailAccountName) || textOf(row.institutionName)
                   || textOf(row.projectName) || textOf(row.parentName) || textOf(row.storeName);
                 return [{
@@ -1051,10 +1039,10 @@ export default function VisitDetailPage() {
                   visit_date: textOf(row.scheduledVisitDate),
                   purpose: textOf(row.purpose),
                   outcome: (row.outcome as string) ?? null,
-                  checkinDate: checkin ? splitDate(checkin) : '',
-                  checkinTime: checkin ? splitTime(checkin) : '',
-                  checkoutDate: checkout ? splitDate(checkout) : '',
-                  checkoutTime: checkout ? splitTime(checkout) : '',
+                  checkinDate: checkin.date ?? '',
+                  checkinTime: checkin.time ?? '',
+                  checkoutDate: checkout.date ?? '',
+                  checkoutTime: checkout.time ?? '',
                 } as unknown as VisitDto];
               });
             } catch {
@@ -1148,25 +1136,15 @@ export default function VisitDetailPage() {
     }
   }, [token]);
 
-  const calculateVisitDuration = (checkinDate: string, checkinTime: string, checkoutDate: string, checkoutTime: string) => {
+  const calculateVisitDuration = (checkinDate?: string, checkinTime?: string, checkoutDate?: string, checkoutTime?: string) => {
     if (!checkinDate || !checkinTime || !checkoutDate || !checkoutTime) {
       setMetrics(prev => prev.filter(metric => metric.title !== 'Visit Duration'));
       return;
     }
     
     try {
-      // Parse check-in datetime
-      const checkinDateTimeStr = `${checkinDate}T${checkinTime}`;
-      const checkinDateTime = new Date(checkinDateTimeStr);
-      
-      // Parse check-out datetime
-      const checkoutDateTimeStr = `${checkoutDate}T${checkoutTime}`;
-      const checkoutDateTime = new Date(checkoutDateTimeStr);
-      
-      // Calculate difference in milliseconds
-      const diffMs = checkoutDateTime.getTime() - checkinDateTime.getTime();
-      
-      if (diffMs < 0) {
+      const diffMs = visitInstant(`${checkoutDate}T${checkoutTime}`) - visitInstant(`${checkinDate}T${checkinTime}`);
+      if (!Number.isFinite(diffMs) || diffMs < 0) {
         setMetrics(prev => prev.filter(metric => metric.title !== 'Visit Duration'));
         return;
       }
@@ -1275,7 +1253,7 @@ export default function VisitDetailPage() {
     }
   };
 
-  const hasCheckoutPermission = canRoleCheckoutVisit(userRole, currentUser);
+  const hasCheckoutPermission = !hasAdminRemovalRole(userRole, currentUser) && visitDetail?.active !== false && canRoleCheckoutVisit(userRole, currentUser);
   const canCheckoutVisit = Boolean(
     visitDetail?.checkinTime &&
       !visitDetail?.checkoutTime &&
@@ -1387,7 +1365,7 @@ export default function VisitDetailPage() {
     {
       icon: Calendar,
       label: "Date & Time",
-      value: visitDetail ? `${format(new Date(visitDetail.visit_date), "MMM dd, yyyy")} at ${visitDetail.checkinTime || "N/A"}` : "N/A",
+      value: visitDetail ? `${formatDay(visitDetail.visit_date)} at ${fmtTime(visitDetail.checkinTime)}` : "N/A",
     },
     { icon: Clock, label: "Duration", value: metrics.find(m => m.title === 'Visit Duration')?.value || "N/A" },
     { icon: User, label: "Visited by", value: (visitDetail ? resolveEmployeeName(visitDetail.employeeName, visitDetail.employeeId) : '') || "N/A" },
@@ -1403,11 +1381,12 @@ export default function VisitDetailPage() {
     }
   };
 
-  const calculateDuration = (startTime: string, endTime: string): string => {
+  const calculateDuration = (visit: VisitDto): string => {
     try {
-      const start = new Date(`2000-01-01T${startTime}`);
-      const end = new Date(`2000-01-01T${endTime}`);
-      const diffMs = end.getTime() - start.getTime();
+      const start = visitInstant(`${visit.checkinDate}T${visit.checkinTime}`);
+      const end = visitInstant(`${visit.checkoutDate}T${visit.checkoutTime}`);
+      const diffMs = end - start;
+      if (!Number.isFinite(diffMs) || diffMs < 0) return 'N/A';
       const diffMins = Math.floor(diffMs / 60000);
       const hours = Math.floor(diffMins / 60);
       const mins = diffMins % 60;
@@ -1418,17 +1397,6 @@ export default function VisitDetailPage() {
       } else {
         return `${mins}m`;
       }
-    } catch {
-      return "N/A";
-    }
-  };
-
-  const formatDate = (dateString: string | null | undefined): string => {
-    if (!dateString) return "N/A";
-    try {
-      const date = new Date(dateString);
-      if (isNaN(date.getTime())) return "N/A";
-      return format(date, "MMM dd, yyyy");
     } catch {
       return "N/A";
     }
@@ -1743,11 +1711,6 @@ export default function VisitDetailPage() {
     </div>
   );
 
-  const fmtTime = (time?: string | null) => {
-    if (!time) return '';
-    const parsed = parseISO(`1970-01-01T${time}`);
-    return Number.isNaN(parsed.getTime()) ? time : format(parsed, 'h:mm a');
-  };
   const employeeLabel = resolveEmployeeName(visitDetail?.employeeName, visitDetail?.employeeId) || 'Unknown employee';
   const statusTone: Tone = visitStatus.status === 'Completed' ? 'success' : visitStatus.status === 'On Going' ? 'info' : visitStatus.status === 'Checked Out' ? 'warning' : 'neutral';
   const statusLabel = visitStatus.status === 'On Going' ? 'In progress' : visitStatus.status === 'Assigned' ? 'Scheduled' : visitStatus.status;
@@ -1755,7 +1718,7 @@ export default function VisitDetailPage() {
   const durationValue = metrics.find((m) => m.title === 'Visit Duration')?.value;
   const intentValue = metrics.find((m) => m.title === 'Intent Level')?.value;
   const monthlySaleValue = metrics.find((m) => m.title === 'Monthly Sales')?.value;
-  const timeWindow = visitDetail?.checkinTime ? `${fmtTime(visitDetail.checkinTime)} → ${visitDetail.checkoutTime ? fmtTime(visitDetail.checkoutTime) : 'now'}` : 'Not checked in';
+  const timeWindow = visitDetail?.checkinTime ? `${fmtTime(visitDetail.checkinTime)} → ${visitDetail.checkoutTime ? fmtTime(visitDetail.checkoutTime) : 'now'} IST` : 'Not checked in';
   const hasLocation = Boolean(visitDetail?.checkinLatitude && visitDetail?.checkinLongitude);
   const openTaskPanel = (kind: 'requirement' | 'complaint') => { setTaskCreateError(null); setTaskPanel(kind); };
   const photos = [
@@ -1780,12 +1743,12 @@ export default function VisitDetailPage() {
   const timeline: TimelineItem[] = (() => {
     const timeOf = (date?: string, time?: string): number | null => {
       if (!date || !time) return null;
-      const ms = new Date(`${date}T${time}`).getTime();
+      const ms = visitInstant(`${date}T${time}`);
       return Number.isNaN(ms) ? null : ms;
     };
     const dayStartOf = (date?: string): number | null => {
       if (!date) return null;
-      const ms = new Date(`${date}T00:00:00`).getTime();
+      const ms = visitInstant(date);
       return Number.isNaN(ms) ? null : ms;
     };
     const items: TimelineItem[] = [{ key: 'scheduled', at: Number.MIN_SAFE_INTEGER, kind: 'scheduled' }];
@@ -1794,7 +1757,7 @@ export default function VisitDetailPage() {
     const checkoutAt = timeOf(visitDetail?.checkoutDate, visitDetail?.checkoutTime);
     const scheduledAt = dayStartOf(visitDetail?.visit_date);
     for (const note of notes) {
-      const created = typeof note.createdDate === 'string' && note.createdDate.trim() ? new Date(note.createdDate).getTime() : NaN;
+      const created = typeof note.createdDate === 'string' && note.createdDate.trim() ? visitInstant(note.createdDate) : NaN;
       // Undated notes sort with the scheduled day, never above a completed visit.
       const at = Number.isNaN(created) ? (checkoutAt ?? scheduledAt ?? Number.MAX_SAFE_INTEGER) : created;
       items.push({ key: `activity-note-${note.id}`, at, kind: 'note', note });
@@ -1828,7 +1791,9 @@ export default function VisitDetailPage() {
         ]}
         description={visitDetail?.purpose ? <span className="font-medium text-foreground">{visitDetail.purpose}</span> : undefined}
         actions={<>
-          <AdminRemovalAction endpoint={adminRemovalPaths.visit(Number(visitId))} label="Cancel visit" name={`Visit #${visitId}`} description="Cancel this visit. Linked tasks will be cancelled and the completed visit’s daily report will be updated. Active linked expenses must be archived first." onRemoved={() => { router.push('/dashboard/visits'); }} compact={false} />
+          {visitDetail && <VisitAdminActions key={visitDetail.id} visit={visitDetail}
+            name={`${visitDetail.storeName} · ${visitDetail.employeeName} · ${visitDetail.visit_date} · Visit #${visitDetail.id}`}
+            onCompleted={() => fetchVisitDetail(visitId)} onRemoved={() => router.replace('/dashboard/visits')} />}
           <RecordFileManager parentType="VISIT_ACTIVITY" parentId={Number(visitId)} onFilesChanged={() => fetchVisitImages(Number(visitId))} />
           {canCheckoutVisit && <Button size="sm" className="h-8" onClick={openCheckoutModal} disabled={isCheckingOut}>{isCheckingOut ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <LogOut className="mr-1.5 h-3.5 w-3.5" />}Check out</Button>}
           <Button variant="outline" size="sm" className="h-8" onClick={addNote}><MessageSquare className="mr-1.5 h-3.5 w-3.5" />Add note</Button>
@@ -1981,7 +1946,7 @@ export default function VisitDetailPage() {
                             </div>
                             <div className="min-w-0 leading-tight">
                               <p className="truncate text-sm font-medium">{visit.purpose || 'Visit'}</p>
-                              <p className="truncate text-[11px] text-muted-foreground">{visit.employeeName || 'Employee unavailable'}{done && visit.checkinTime && visit.checkoutTime ? ` · ${calculateDuration(visit.checkinTime, visit.checkoutTime)}` : ''} · #{visit.id}</p>
+                              <p className="truncate text-[11px] text-muted-foreground">{visit.employeeName || 'Employee unavailable'}{done && visit.checkinTime && visit.checkoutTime ? ` · ${calculateDuration(visit)}` : ''} · #{visit.id}</p>
                             </div>
                             <span className="flex items-center gap-1.5">
                               {isCurrent && <Pill tone="info">This visit</Pill>}

@@ -24,7 +24,7 @@ import { teamsApi } from "@/lib/teams-api";
 import { API } from "@/lib/api";
 import { syncPageQuery } from "@/lib/page-query-sync";
 import { useAuth } from "@/components/auth-provider";
-import { isManagerRoleValue, normalizeRoleValue } from "@/lib/auth";
+import { canManageEmployeeAssignments, isManagerRoleValue, normalizeRoleValue } from "@/lib/auth";
 import { getUniqueFieldOfficersFromTeams } from "@/lib/team-access";
 import { getEmployeeRoleLabel, getEmployeeFullRoleLabel } from "@/lib/employee-role";
 import { getEmployeeListPage } from "@/lib/employee-list";
@@ -165,6 +165,7 @@ const [isDeletingUser, setIsDeletingUser] = useState(false);
 
   const { token, userRole, userData, currentUser } = useAuth();
 
+  const canEditEmployee = canManageEmployeeAssignments(userRole, currentUser);
   const canRemove = useAdminRemovalAccess();
   const employeeId = userData?.employeeId ? String(userData.employeeId) : (typeof window !== 'undefined' ? localStorage.getItem('employeeId') : null);
   const officeManagerId = typeof window !== 'undefined' ? localStorage.getItem('officeManagerId') : null;
@@ -814,7 +815,7 @@ const [isDeletingUser, setIsDeletingUser] = useState(false);
                     <div className="min-w-0"><span className="text-muted-foreground">Location</span><Ellipsis value={[toSentenceCase(user.city), user.state].filter(Boolean).join(', ')} /></div>
                   </div>
                     <div className="mt-3 flex justify-end gap-1">
-                    <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => handleGoToEdit(user.id)}>Edit</Button>
+                    {canEditEmployee && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => handleGoToEdit(user.id)}>Edit</Button>}
                     <Button variant="outline" size="sm" className="h-7 px-3 text-xs" onClick={() => handleViewUser(user.id)}>View details</Button>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-7 w-7" aria-label="More employee actions"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
@@ -927,7 +928,8 @@ const [isDeletingUser, setIsDeletingUser] = useState(false);
                       </TableCell>
                     )}
                     {selectedColumns.includes('actions') && (
-                      <TableCell className="text-right">
+                      <TableCell className="text-right whitespace-nowrap">
+                        {canEditEmployee && <Button variant="ghost" size="sm" className="h-8 px-2" onClick={() => handleGoToEdit(user.id)}>Edit</Button>}
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button variant="ghost" className="h-8 w-8 p-0">
@@ -936,9 +938,6 @@ const [isDeletingUser, setIsDeletingUser] = useState(false);
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            <DropdownMenuItem onClick={() => handleGoToEdit(user.id)}>
-                              Edit
-                            </DropdownMenuItem>
                             <DropdownMenuItem onClick={() => handleEditUsername(user.id, user.userName ?? '')}>
                               Edit Username
                             </DropdownMenuItem>

@@ -3,8 +3,8 @@
 .dark .employee-location-map .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) saturate(.35) brightness(.8); }
 .location-marker { background: transparent; border: 0; }
 .location-marker-face { display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border: 2px solid white; border-radius: 50%; color: white; box-shadow: 0 1px 5px #0f172a40; font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1; }
-.location-marker-live { background: #334155; }
-.location-marker-house { background: #64748b; border-radius: 9px; }
+.location-marker-live { background: #1d4ed8; }
+.location-marker-house { background: #b45309; border-radius: 9px; }
 .location-marker-visit { background: #2563eb; }
 .location-marker-tracking { background: #2563eb; }
 .location-cluster { width: 46px; height: 46px; display: flex; flex-direction: column; align-items: center; justify-content: center; border: 2px solid white; border-radius: 50%; background: #334155; color: white; box-shadow: 0 1px 5px #0f172a40; font-size: 14px; font-weight: 600; line-height: 1; }
@@ -23,3 +23,8 @@
 .employee-location-map .leaflet-control-zoom a { background: hsl(var(--card)); color: hsl(var(--foreground)); }
 .employee-location-map .leaflet-control-attribution { background: hsl(var(--card) / .9); color: hsl(var(--muted-foreground)); font-size: 9px; }
 .employee-location-map .leaflet-control-attribution a { color: hsl(var(--foreground)); }
+.location-marker-visit, .location-cluster[data-visit="true"] { background: #7c3aed; }
+.location-cluster[data-home="true"] { border-radius: 9px; }
+.location-badge { position: absolute; top: -8px; display: grid; place-items: center; width: 21px; height: 21px; color: white; border: 1.5px solid white; border-radius: 50%; }
+.location-badge.location-marker-live { left: 0; }
+.location-badge.location-marker-house { right: 0; }

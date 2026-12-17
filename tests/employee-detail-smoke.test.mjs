@@ -52,10 +52,12 @@ test('plural employee detail route uses documented GET via teamsApi.getEmployeeB
 });
 
 test('plural detail route maps documented fields (mobile, department, assignedCity)', () => {
-  assert.ok(pluralContent.includes('data.mobile'), 'must read mobile (not primaryContact)');
-  assert.ok(pluralContent.includes('data.department'), 'must read department');
-  assert.ok(pluralContent.includes('data.assignedCity'), 'must read assignedCity');
-  assert.ok(pluralContent.includes('data.employeeCode'), 'must read employeeCode');
+  const view = fs.readFileSync(path.join(process.cwd(), 'components/employee-detail-view.tsx'), 'utf8');
+  assert.ok(pluralContent.includes('setEmployee(data)'));
+  assert.ok(pluralContent.includes('employee={employee}'));
+  for (const key of ['mobile', 'department', 'assignedCity', 'employeeCode']) {
+    assert.ok(view.includes(`employee.${key}`), `detail view must read ${key}`);
+  }
 });
 
 // --- Singular detail route ---

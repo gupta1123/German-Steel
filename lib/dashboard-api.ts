@@ -76,6 +76,8 @@ export interface DashboardCurrentLocation {
 }
 
 export interface DashboardLocationHistoryPoint {
+  visitId?: number;
+  customerName?: string;
   id: number | string;
   employeeId: number;
   latitude: number;
@@ -412,6 +414,8 @@ const normalizeHistoryPoint = (
   const longitude = numberOf(location.longitude, location.lng, location.lon);
   if (latitude == null || longitude == null) return null;
   return {
+    visitId: numberOf(item.visitId) ?? undefined,
+    customerName: stringOf(item.customerName),
     id: numberOf(item.id, item.locationId, item.trackingId) ?? `${employeeId}-${index}`,
     employeeId: numberOf(item.employeeId, location.employeeId) ?? employeeId,
     latitude,
@@ -582,7 +586,7 @@ export const dashboardApi = {
     const rows = Array.isArray(source?.points) ? source.points : pageItems(response);
     return rows.flatMap((value, index) => {
       const item = recordOf(value);
-      const point = normalizeHistoryPoint(item ? { ...item, capturedAt: item.timestamp, provider: item.type } : value, employeeId, index);
+      const point = normalizeHistoryPoint(item ? { ...item, capturedAt: item.timestamp ?? item.capturedAt, provider: item.type ?? item.provider } : value, employeeId, index);
       return point ? [point] : [];
     });
   },

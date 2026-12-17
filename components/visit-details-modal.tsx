@@ -1,5 +1,6 @@
 "use client";
 
+import { formatVisitTime } from '@/lib/visit-time';
 import { AdminRemovalAction } from '@/components/admin-removal-action';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -15,7 +16,7 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@
 import { Badge } from '@/components/ui/badge';
 import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 import { resolveVisitCity, resolveVisitClient, type CommonVisitRow, type VisitClientKind } from '@/lib/visits-api';
-import { formatTimeTo12Hour, formatDateToUserFriendly } from '@/lib/utils';
+import { formatDateToUserFriendly } from '@/lib/utils';
 import type { AttendanceLog } from '@/lib/attendance-api';
 import type { ApprovalRequest } from '@/lib/approvals-api';
 
@@ -216,8 +217,8 @@ const VisitDetailsModal: React.FC<VisitDetailsModalProps> = ({ isOpen, onClose, 
                                             </span>
                                         </TableCell>
                                         <TableCell><Ellipsis value={visit.purpose} /></TableCell>
-                                        <TableCell><Ellipsis value={visit.visitStart ? formatTimeTo12Hour(visit.visitStart) : '—'} /></TableCell>
-                                        <TableCell><Ellipsis value={visit.visitEnd ? formatTimeTo12Hour(visit.visitEnd) : '—'} /></TableCell>
+                                        <TableCell><Ellipsis value={visit.visitStart ? formatVisitTime(visit.visitStart) : '—'} /></TableCell>
+                                        <TableCell><Ellipsis value={visit.visitEnd ? formatVisitTime(visit.visitEnd) : '—'} /></TableCell>
                                         <TableCell>
                                             <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => handleViewDetails(visit.id)} disabled={navigatingVisitId !== null}>
                                                 {navigatingVisitId === visit.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'View'}

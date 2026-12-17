@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from 'react';
-import { Loader2, Trash2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/components/auth-provider';
 import { employeePhotoApi } from '@/lib/employee-photo-api';
@@ -93,16 +93,17 @@ export function EmployeeProfilePhotoEditor({ employeeId, name, disabled, onBusyC
     finally { lock.current = false; setBusy(false); }
   };
   return <div className="space-y-4">
-    {photo.loading ? <p role="status" className="flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />Loading profile picture…</p> : photo.error ? <div className="space-y-2"><p role="alert" className="text-sm text-destructive">{photo.error}</p><Button type="button" variant="outline" onClick={photo.refresh}>Try again</Button></div> : <>
-      {photo.url && <div className="flex flex-wrap items-center gap-4">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={photo.url} alt={`${name}'s profile picture`} className="h-28 w-28 rounded-full border object-cover" />
-        <Button type="button" variant="outline" disabled={disabled || pending} onClick={() => { setError(null); setConfirmDelete(true); }}><Trash2 className="mr-2 h-4 w-4" />Delete profile picture</Button>
-      </div>}
-      <p className="text-sm font-medium">{photo.url ? 'Replace profile picture' : 'Add profile picture'}</p>
-      <EmployeePhotoPicker file={file} onChange={setFile} disabled={disabled || busy} onValidatingChange={setValidating} />
-      {file && <Button type="button" disabled={disabled || pending} onClick={() => void save()}>{busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save picture</Button>}
-    </>}
+    {photo.loading ? <p role="status" className="flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />Loading profile picture…</p> : photo.error ? <div className="space-y-2"><p role="alert" className="text-sm text-destructive">{photo.error}</p><Button type="button" variant="outline" onClick={photo.refresh}>Try again</Button></div> : (
+      <EmployeePhotoPicker
+        currentUrl={photo.url}
+        file={file}
+        disabled={disabled || busy}
+        onValidatingChange={setValidating}
+        onChange={next => { setFile(next); setError(null); }}
+        onSave={() => void save()}
+        onDelete={() => { setError(null); setConfirmDelete(true); }}
+      />
+    )}
     {error && !confirmDelete && <p role="alert" className="text-sm text-destructive">{error}</p>}
     <Dialog open={confirmDelete} onOpenChange={open => { if (!busy) setConfirmDelete(open); }}><DialogContent className="sm:max-w-md">
       <DialogHeader><DialogTitle>Delete profile picture?</DialogTitle><DialogDescription>Only {name}&apos;s picture will be removed. The employee record will stay unchanged.</DialogDescription></DialogHeader>

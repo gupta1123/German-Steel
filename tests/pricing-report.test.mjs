@@ -89,3 +89,98 @@ test('invalid responses, duplicate rows across pages or a failed page do not cre
     : Response.json({ content: [row(1, 100)], totalPages: 2, totalElements: 2 }));
   await assert.rejects(loadPricing('demo', range), /Access denied/);
 });
+
+test('prior periods are inclusive and cover year and leap-day boundaries', async () => {
+  const { previousPeriod } = await import('../lib/pricing-report.ts');
+  assert.deepEqual(previousPeriod(range), {from:'2025-12-21',to:'2025-12-27'});
+  assert.deepEqual(previousPeriod({from:'2024-03-01',to:'2024-03-01'}), {from:'2024-02-29',to:'2024-02-29'});
+});
+
+test('market analysis compares the same brand and city, retaining counts and reporting gaps', async () => {
+  const { marketAnalysis, marketKey } = await import('../lib/pricing-report.ts');
+  const prior = [90,95,100,105,110].map((n,i)=>row(i,n));
+  prior.push(row(9,400,{city:'Vadodara'}));
+  const current = [row(10,110,{regionId:2}),row(11,100,{city:' SURAT ',observationDate:range.to, regionId:2}),
+    row(12,590,{competitorBrandId:20,brandName:'Other',createdByEmployeeId:8}),row(13,0),row(14,500,{active:false})];
+  const data = marketAnalysis(current,prior);
+  assert.equal(data.cells.get(marketKey('10','surat')).average,105);
+  assert.equal(data.regions.get('2').count,2);
+  assert.deepEqual(data.changes.map(c=>c.delta),[5]);
+  assert.deepEqual(data.unusual.map(f=>f.row.id),[10]);
+  assert.equal(data.missing[0].city,'Vadodara');
+  assert.equal(data.officers[0].count,2);
+  assert.equal(data.officers[0].last,range.to);
+  assert.equal(data.series.length,3);
+  assert.equal(data.series[1]['brand:10'],undefined);
+  assert.equal(data.series[0]['brand:20'],590);
+  assert.equal(marketAnalysis(current,[]).previous,null);
+  assert.equal(marketAnalysis(current,prior.slice(0,4)).unusual.length,0);
+});
+
+test('pricing CSV includes all selected rows in order and protects spreadsheet cells', async () => {
+  const { pricingCsv } = await import('../lib/pricing-report.ts');
+  const prices = Array.from({length:18}, (_,i)=>row(18-i, 53000.25, {remarks:'=2+2',city:'City, district'}));
+  const lines = pricingCsv(prices).split('\r\n');
+  assert.equal(lines.length,19);
+  assert.match(lines[1], /^18,.*53000.25,"City, district".*,'=2\+2$/);
+  assert.match(lines.at(-1), /^1,/);
+});
+
+test('explorer compares only chosen brands, retains officer and city, and leaves missing values empty', async ()=>{
+  const {explorerRows,explorerDays}=await import('../lib/pricing-report.ts');
+  const cmp={by:'brand',items:[{label:'Steel Co',value:'10'},{label:'Another',value:'12'}]};
+  const prices=[row(1,100),row(2,120),row(3,150,{competitorBrandId:12}),row(4,160,{competitorBrandId:13}),
+    row(5,80,{createdByEmployeeId:8}),row(6,115,{observationDate:range.to}),row(7,90,{city:'Rajkot'})];
+  const selected=explorerRows(prices,{brand:'10',officer:'7',city:'surat'},cmp);
+  assert.deepEqual(selected.map(r=>r.id),[1,2,3,6]);
+  const days=explorerDays(selected,cmp);
+  assert.equal(days.length,2);
+  assert.equal(days[0].values[0].average,110);
+  assert.equal(days[0].average,123.33);
+  assert.equal(days[0].gap,40);
+  assert.equal(days[1].gap,null);
+  assert.equal(days[1].values[0].change,5);
+  assert.equal(days[1].values[1],null);
+  assert.equal(days[1].records[0].id,6);
+});
+test('city comparison uses normalised city names and raw records for the drawer',async()=>{
+  const {explorerRows,explorerDays}=await import('../lib/pricing-report.ts');
+  const cmp={by:'city',items:[{label:'Surat',value:'surat'},{label:'Rajkot',value:'rajkot'}]};
+  const selected=explorerRows([row(1,95),row(2,108,{city:' Rajkot '}),row(3,0),row(4,110,{competitorBrandId:13})],{...noFilters,brand:'10'},cmp);
+  const [day]=explorerDays(selected,cmp);
+  assert.deepEqual(day.values.map(v=>v.average),[95,108]);
+  assert.equal(day.records.length,2);
+  assert.equal(explorerDays(selected,null)[0].values[0].average,101.5);
+});
+
+test('brand and city rankings show the rupee gap for closely priced steel', async () => {
+  const {priceRanking}=await import('../lib/pricing-report.ts');
+  const report=priceReport([60776.47,60511.11,60210.53,59000].map((price,i)=>
+    row(i,price,{competitorBrandId:i+1,city:'City '+i})));
+  for (const by of ['brand','city']) {
+    const ranking=priceRanking(report,by);
+    assert.deepEqual(ranking.rows.map(r=>r.delta),[1776.47,1511.11,1210.53,0]);
+    assert.equal(ranking.rows[0].width,100);
+    assert.ok(ranking.rows[3].width > 97 && ranking.rows[3].width < 98);
+    const relative=priceRanking(report,by,'item:'+ranking.rows[2].id);
+    assert.deepEqual(relative.rows.map(r=>r.delta),[565.94,300.58,0,-1210.53]);
+    assert.deepEqual(relative.rows.map(r=>r.width),ranking.rows.map(r=>r.width));
+    assert.equal(priceRanking(report,by,'average').base,report.average);
+  }
+  const tied=priceRanking(priceReport([row(1,60000),row(2,60000,{competitorBrandId:3})]),'brand');
+  assert.ok(tied.rows.every(r=>r.delta===0 && r.width===100));
+});
+
+test('ranking bars preserve price ratios even with a high outlier', async () => {
+  const {priceRanking}=await import('../lib/pricing-report.ts');
+  const prices=[82000,62000,61700,61500,60950];
+  const report=priceReport(prices.map((price,i)=>row(i,price,{competitorBrandId:i+1,city:'City '+i})));
+  for (const by of ['brand','city']) {
+    const ranking=priceRanking(report,by);
+    const comparison=priceRanking(report,by,'item:'+ranking.rows[1].id);
+    assert.deepEqual(comparison.rows.map(r=>r.width),prices.map(price=>price*100/82000));
+    assert.equal(comparison.rows[0].delta,20000);
+    assert.equal(comparison.rows[0].percentGap.toFixed(2),'32.26');
+    assert.equal(comparison.rows[1].percentGap,0);
+  }
+});

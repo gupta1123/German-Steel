@@ -13,6 +13,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { EmployeeDistricts, TeamCoverage, type DistrictSelection } from "@/components/employee-working-area";
+import { Checkbox } from "@/components/ui/checkbox";
 import { SalesRegionPicker } from "@/components/sales-region-picker";
 import { useAuth } from "@/components/auth-provider";
 import { canManageEmployeeAssignments, hasManagerPrivileges } from "@/lib/auth";
@@ -41,7 +43,7 @@ import {
 
 import { teamsApi, type TeamEmployee, type TeamRegion } from "@/lib/teams-api";
 import { getEmployeeRoleFormValue } from "@/lib/employee-role";
-import { fetchFieldOfficerRoles, FIELD_EXECUTIVE_ROLE_LABELS, FIELD_EXECUTIVE_ROLE_DESCRIPTIONS, type EmployeeAccessRole } from "@/lib/employee-access-roles";
+import { salesSegments, segmentsForRole, roleForSegments, fetchFieldOfficerRoles, FIELD_EXECUTIVE_ROLE_LABELS, FIELD_EXECUTIVE_ROLE_DESCRIPTIONS, type EmployeeAccessRole } from "@/lib/employee-access-roles";
 import { useGuardedRouter, useUnsavedChanges } from "@/components/unsaved-changes-provider";
 import { useDashboardHeader } from "@/components/dashboard-header-context";
 
@@ -138,9 +140,9 @@ export default function EmployeeFormWizard({ mode, employeeId }: EmployeeFormWiz
   const router = useGuardedRouter();
   const isEditMode = mode === "edit";
   const { token, userRole, currentUser, isLoading: authLoading } = useAuth();
-  const assignmentsOnly = isEditMode && hasManagerPrivileges(userRole, currentUser);
+  const managerEdit = isEditMode && hasManagerPrivileges(userRole, currentUser);
   const pageTitle = isEditMode ? "Edit Employee" : "Add Employee";
-  const pageSubtitle = assignmentsOnly ? "Update role and sales regions" : isEditMode ? "Update the existing user profile" : "Create a new user profile";
+  const pageSubtitle = isEditMode ? "Update personal details, sales segments and working area" : "Create a new user profile";
   const primaryActionLabel = isEditMode ? "Update Employee" : "Create Employee";
   
   // State
@@ -162,6 +164,11 @@ export default function EmployeeFormWizard({ mode, employeeId }: EmployeeFormWiz
   const [selectedRegionIds, setSelectedRegionIds] = useState<number[]>([]);
   const [baselineRegionIds, setBaselineRegionIds] = useState<number[]>([]);
   const [saveError, setSaveError] = useState('');
+  const [employeeTeamId, setEmployeeTeamId] = useState<number | null>(null);
+  const [districts, setDistricts] = useState<DistrictSelection | null>(null);
+  const districtsChanged = districts && (districts.original.length !== districts.selected.length ||
+    districts.selected.some(id => !districts.original.includes(id)));
+  const selectedSegments = segmentsForRole(newEmployee.fieldOfficerRole);
   const regionsChanged = selectedRegionIds.length !== baselineRegionIds.length || selectedRegionIds.some(id => !baselineRegionIds.includes(id));
   const invalidRegions = regionsChanged && selectedRegionIds.some(id => !regionOptions?.some(region => region.active && region.id === id));
   const [usernameWasEdited, setUsernameWasEdited] = useState(false);
@@ -172,7 +179,7 @@ export default function EmployeeFormWizard({ mode, employeeId }: EmployeeFormWiz
 
   const employeeFormIsDirty = isFormReady && (
     photoFile !== null || photoValidating || (!createdPhotoTarget && JSON.stringify(newEmployee) !== JSON.stringify(baselineEmployee)) ||
-    regionsChanged
+    regionsChanged || !!districtsChanged
   );
   const { markSaved } = useUnsavedChanges(employeeFormIsDirty);
   
@@ -188,7 +195,7 @@ export default function EmployeeFormWizard({ mode, employeeId }: EmployeeFormWiz
   const passwordFieldId = `addEmployeePass-${rawPasswordId.replace(/:/g, '')}`;
 
   const canAssign = canManageEmployeeAssignments(userRole, currentUser);
-  const backPath = assignmentsOnly ? '/dashboard' : '/dashboard/employees';
+  const backPath = managerEdit ? '/dashboard' : '/dashboard/employees';
   // The edit contract enumerates all seven combinations, including RETAIL_FE.
   const roleOptions = isEditMode ? Object.entries(FIELD_EXECUTIVE_ROLE_LABELS).map(([employeeRole, displayName]) => ({
     employeeRole, displayName, accessDescription: FIELD_EXECUTIVE_ROLE_DESCRIPTIONS[employeeRole],
@@ -276,6 +283,8 @@ export default function EmployeeFormWizard({ mode, employeeId }: EmployeeFormWiz
         const data = await teamsApi.getEmployeeById(token, Number(employeeId));
         if (cancelled) return;
         if (data.id !== employeeId) throw new Error('Received a different employee profile.');
+        setEmployeeTeamId(data.teamId);
+        setDistricts(null);
         resetFormState(mapEmployeeDtoToState(data), [...new Set(data.regionIds)]);
         setIsFormReady(true);
       } catch (error) {
@@ -367,8 +376,10 @@ export default function EmployeeFormWizard({ mode, employeeId }: EmployeeFormWiz
   const secondaryMobileValid = !newEmployee.secondaryMobile ||
     (isEditMode && newEmployee.secondaryMobile === baselineEmployee.secondaryMobile) ||
     (newEmployee.secondaryMobile.length === 10 && !newEmployee.secondaryMobile.startsWith('0'));
-  const formIsValid = roleValid && !invalidRegions && secondaryMobileValid && (isEditMode
-    ? employeeFormIsDirty && (!roleChanged && !regionsChanged || canAssign) &&
+  const emailValid = !isEditMode || newEmployee.email === baselineEmployee.email || !newEmployee.email.trim() ||
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmployee.email.trim());
+  const formIsValid = emailValid && roleValid && !invalidRegions && secondaryMobileValid && (isEditMode
+    ? employeeFormIsDirty && canAssign &&
       (newEmployee.mobile === baselineEmployee.mobile || mobileValid) &&
       (newEmployee.firstName === baselineEmployee.firstName || !!newEmployee.firstName.trim()) &&
       (newEmployee.lastName === baselineEmployee.lastName || !!newEmployee.lastName.trim())
@@ -400,8 +411,8 @@ export default function EmployeeFormWizard({ mode, employeeId }: EmployeeFormWiz
       const employeePayload: Record<string, unknown> = {
         firstName: newEmployee.firstName.trim(),
         lastName: newEmployee.lastName.trim(),
-        mobile: mobileNum,
-        secondaryMobile: secondaryMobileNum,
+        mobile: isEditMode ? newEmployee.mobile : mobileNum,
+        secondaryMobile: isEditMode ? newEmployee.secondaryMobile || null : secondaryMobileNum,
         department: newEmployee.department,
         email: newEmployee.email.trim() || null,
         role: roleForApi,
@@ -462,16 +473,11 @@ export default function EmployeeFormWizard({ mode, employeeId }: EmployeeFormWiz
 
         // Send only changed profile fields. Region replacement is a separate operation.
         const profilePayload = Object.fromEntries(Object.entries(employeePayload).filter(([key]) =>
-          key === 'role' ? roleChanged && canAssign : !assignmentsOnly && newEmployee[key as NewEmployeeField] !== baselineEmployee[key as NewEmployeeField]
+          key === 'role' ? roleChanged && canAssign : newEmployee[key as NewEmployeeField] !== baselineEmployee[key as NewEmployeeField]
         ));
         const profileChanged = Object.keys(profilePayload).length > 0;
         if (profileChanged) {
-          const res = await fetch(`${baseUrl}/api/common/employees/${employeeId}`, {
-            method: 'PUT',
-            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
-            body: JSON.stringify(profilePayload),
-          });
-          if (!res.ok) throw new Error(await getApiErrorMessage(res, 'Unable to update employee.'));
+          await teamsApi.updateEmployeeProfile(token, employeeId, profilePayload);
           setBaselineEmployee(newEmployee);
         }
         if (regionsChanged) {
@@ -481,6 +487,16 @@ export default function EmployeeFormWizard({ mode, employeeId }: EmployeeFormWiz
           } catch (cause) {
             const reason = cause instanceof Error ? cause.message : 'Please try again.';
             throw new Error(`${profileChanged ? 'Profile saved. ' : ''}Sales regions were not saved. ${reason}`);
+          }
+        }
+
+        if (districts && districtsChanged) {
+          try {
+            await teamsApi.updateEmployeeDistricts(token, employeeId, districts.selected);
+            setDistricts({ ...districts, original: districts.selected });
+          } catch (cause) {
+            const reason = cause instanceof Error ? cause.message : 'Please try again.';
+            throw new Error(`${profileChanged || regionsChanged ? 'Other changes saved. ' : ''}Districts were not saved. ${reason}`);
           }
         }
 
@@ -525,6 +541,10 @@ export default function EmployeeFormWizard({ mode, employeeId }: EmployeeFormWiz
     </CardContent></Card>;
   }
 
+  if (isEditMode && !authLoading && !canAssign) {
+    return <p role="alert" className="p-6">You do not have permission to edit employees.</p>;
+  }
+
   if (isEditMode && loadError) {
     return (
       <div className="flex flex-col items-center justify-center py-20 space-y-4">
@@ -544,9 +564,7 @@ export default function EmployeeFormWizard({ mode, employeeId }: EmployeeFormWiz
       {isEditMode && (
         <div className="mb-3 flex items-start gap-2.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2.5 text-xs text-slate-700 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-100">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
-          {assignmentsOnly
-            ? <p className="font-medium">{newEmployee.firstName} {newEmployee.lastName} · Employee #{employeeId}</p>
-            : <p>Verify personal information carefully. The Employee ID is permanent after profile creation.</p>}
+          <p>{newEmployee.firstName} {newEmployee.lastName} · Employee #{employeeId} · Changes here keep the existing login and designation.</p>
         </div>
       )}
 
@@ -565,12 +583,11 @@ export default function EmployeeFormWizard({ mode, employeeId }: EmployeeFormWiz
                 
                 <CardContent className={cn("flex-1", isEditMode ? "p-4" : "px-5 pb-5 pt-4")}>
                     <div className="space-y-5">
-                      {!assignmentsOnly && <section className="space-y-3 rounded-lg border bg-muted/10 p-4" aria-label="Employee profile picture">
-                        <h2 className="text-sm font-semibold">Profile picture</h2>
+                      {!managerEdit && <section className="rounded-lg border bg-muted/10 p-3 sm:px-4" aria-label="Employee profile picture">
                         {isEditMode && employeeId ? <EmployeeProfilePhotoEditor key={employeeId} employeeId={employeeId} name={`${newEmployee.firstName} ${newEmployee.lastName}`.trim()} disabled={isSubmitting} onBusyChange={setPhotoBusy} /> : <EmployeePhotoPicker file={photoFile} onChange={setPhotoFile} disabled={isSubmitting} onValidatingChange={setPhotoValidating} onErrorChange={setPhotoValidationError} />}
                       </section>}
                             {/* STEP 1: PERSONAL */}
-                            {!assignmentsOnly && (
+                            {(
                                 <div className="grid gap-4">
                                       <div className="flex items-start gap-2.5">
                                         <User className="mt-0.5 h-4 w-4 text-muted-foreground" />
@@ -591,7 +608,7 @@ export default function EmployeeFormWizard({ mode, employeeId }: EmployeeFormWiz
                                     
                                     </div>
 
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 lg:grid-cols-3">
                                         <div className="space-y-2">
                                             <Label htmlFor="mobile">Mobile <span className="text-red-500">*</span></Label>
                                             <Input 
@@ -620,6 +637,11 @@ export default function EmployeeFormWizard({ mode, employeeId }: EmployeeFormWiz
                                             />
                                              {secondaryMobileError && <span className="text-xs text-red-500 font-medium">{secondaryMobileError}</span>}
                                         </div>
+                                        {isEditMode && <div className="space-y-2">
+                                          <Label htmlFor="employee-email">Email</Label>
+                                          <Input id="employee-email" type="email" name="email" value={newEmployee.email} onChange={handleInputChange} />
+                                          {!emailValid && <p role="alert" className="text-xs text-destructive">Enter a valid email address.</p>}
+                                        </div>}
                                     </div>
                                 </div>
                             )}
@@ -632,21 +654,23 @@ export default function EmployeeFormWizard({ mode, employeeId }: EmployeeFormWiz
                                           <Briefcase className="mt-0.5 h-4 w-4 text-muted-foreground" />
                                           <div>
                                           <h3 className="text-sm font-semibold tracking-tight">Work and role</h3>
-                                          <p className="mt-0.5 text-xs text-muted-foreground">{assignmentsOnly ? 'Choose the employee’s role and sales regions.' : 'Department, role and sales regions'}</p>
+                                          <p className="mt-0.5 text-xs text-muted-foreground">Department, role and working area</p>
                                           </div>
                                         </div>
                                     <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                                        {!assignmentsOnly && <div className="space-y-2">
-                                            <Label>Department <span className="text-red-500">*</span></Label>
+                                        <div className="space-y-2">
+                                            <Label htmlFor="employee-department">Department <span className="text-red-500">*</span></Label>
                                             <Select value={newEmployee.department} onValueChange={(val) => setNewEmployee({ ...newEmployee, department: val })}>
-                                                <SelectTrigger className="h-9 w-full bg-background">
+                                                <SelectTrigger id="employee-department" className="h-9 w-full bg-background">
                                                     <SelectValue placeholder="Select Department" />
                                                 </SelectTrigger>
                                                 <SelectContent>
-                                                    <SelectItem value="Sales">Sales</SelectItem>
+                                                    {Array.from(new Set(['Sales', 'Marketing', baselineEmployee.department])).filter(Boolean).map(department => (
+                                                      <SelectItem key={department} value={department}>{department}</SelectItem>
+                                                    ))}
                                                 </SelectContent>
                                             </Select>
-                                        </div>}
+                                        </div>
                                         <div className="space-y-2">
                                             <Label>Assigned Role <span className="text-red-500">*</span></Label>
                                             <Select
@@ -667,7 +691,7 @@ export default function EmployeeFormWizard({ mode, employeeId }: EmployeeFormWiz
                                             </Select>
                                         </div>
 
-                                        {newEmployee.role === 'Field Officer' && <div className="min-w-0 space-y-2">
+                                        {!isEditMode && newEmployee.role === 'Field Officer' && <div className="min-w-0 space-y-2">
                                             <Label htmlFor="field-officer-role">Field Officer Role <span className="text-red-500">*</span></Label>
                                             <Select value={newEmployee.fieldOfficerRole} onValueChange={value => setNewEmployee({ ...newEmployee, fieldOfficerRole: value })} disabled={isSubmitting || (isEditMode && !canAssign) || rolesLoading || Boolean(rolesError)}>
                                                 <SelectTrigger id="field-officer-role" className="h-9 w-full bg-background"><SelectValue placeholder={rolesLoading ? 'Loading roles…' : 'Select Field Officer Role'} /></SelectTrigger>
@@ -678,7 +702,7 @@ export default function EmployeeFormWizard({ mode, employeeId }: EmployeeFormWiz
                                             {newEmployee.fieldOfficerRole && <p className="text-xs text-muted-foreground">{roleOptions.find(role => role.employeeRole === newEmployee.fieldOfficerRole)?.accessDescription}</p>}
                                         </div>}
 
-                                    {!assignmentsOnly && <div className="space-y-2">
+                                    <div className="space-y-2">
                                         <Label>Date of Joining</Label>
                                         <Popover>
                                             <PopoverTrigger asChild>
@@ -704,19 +728,39 @@ export default function EmployeeFormWizard({ mode, employeeId }: EmployeeFormWiz
                                             />
                                             </PopoverContent>
                                         </Popover>
-                                    </div>}
+                                    </div>
                                     </div>
 
+                                    {newEmployee.role === 'Field Officer' && isEditMode && (
+                                      <fieldset className="space-y-2" disabled={isSubmitting || !canAssign}>
+                                        <legend className="text-sm font-medium">Sales segments <span className="text-destructive">*</span></legend>
+                                        <div className="flex flex-wrap gap-2">
+                                          {salesSegments.map(segment => (
+                                            <label key={segment} className="flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/5">
+                                              <Checkbox checked={selectedSegments.includes(segment)} onCheckedChange={checked => {
+                                                const next = checked ? [...selectedSegments, segment] : selectedSegments.filter(item => item !== segment);
+                                                setNewEmployee(prev => ({ ...prev, fieldOfficerRole: roleForSegments(next) }));
+                                              }} />
+                                              {segment}
+                                            </label>
+                                          ))}
+                                        </div>
+                                        <p className="text-xs text-muted-foreground">{selectedSegments.length ? 'These segments determine which sales records this field officer can access.' : 'Select at least one sales segment to change field officer access.'}</p>
+                                      </fieldset>
+                                    )}
                                     {token && (isEditMode || newEmployee.role) && (
                                       <SalesRegionPicker token={token} regions={regionOptions} onLoad={setRegionOptions}
                                         selected={selectedRegionIds} onChange={setSelectedRegionIds} disabled={isSubmitting || (isEditMode && !canAssign)} />
                                     )}
+                                    {isEditMode && token && employeeTeamId != null && <TeamCoverage key={employeeTeamId} teamId={employeeTeamId} token={token} />}
+                                    {isEditMode && token && employeeId && <EmployeeDistricts key={employeeId} employeeId={employeeId} token={token}
+                                      value={districts} onChange={setDistricts} disabled={isSubmitting} />}
                                     {invalidRegions && <p role="alert" className="text-sm text-destructive">Remove unavailable regions before replacing assignments.</p>}
                                 </div>
                             )}
 
                             {/* STEP 3: ADDRESS */}
-                            {!assignmentsOnly && (
+                            {(
                                 <div className="space-y-4">
                                         <Separator />
                                         <div className="flex items-start gap-2.5">

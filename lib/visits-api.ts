@@ -208,7 +208,42 @@ const request = async (path: string, token: string, init: RequestInit = {}): Pro
   return readBody(res);
 };
 
+export const adminVisitOutcomes = {
+  ORDER_BOOKED: 'Order booked',
+  SAMPLE_GIVEN: 'Sample given',
+  CREDENTIAL_SUBMITTED: 'Credential submitted',
+  NC_DISCUSSED: 'NC discussed',
+  APPROVAL_RECEIVED: 'Approval received',
+  FOLLOW_UP_REQUIRED: 'Follow-up required',
+  NO_PROGRESS: 'No progress',
+};
+
+export function isOpenVisit(visit: Pick<CommonVisitRow, 'active' | 'checkinTime' | 'checkoutTime'>) {
+  return visit.active !== false && hasVisitTime(visit.checkinTime) && !hasVisitTime(visit.checkoutTime);
+}
+
 export const visitsApi = {
+  async resolveOpenVisit(token: string, visitId: number, action: 'complete' | 'delete', reason: string,
+    details?: { outcome?: string; discussionSummary?: string; nextActionText?: string; nextActionDate?: string; nextVisitDate?: string }) {
+    if (!token || !Number.isSafeInteger(visitId) || visitId <= 0) throw new Error('Invalid session or visit.');
+    const auditReason = reason.trim();
+    if (!auditReason || auditReason.length > 500) throw new Error('Enter a reason of 1–500 characters.');
+    const body: Record<string, string> = { reason: auditReason };
+    if (action === 'complete' && details) {
+      if (details.outcome && !Object.hasOwn(adminVisitOutcomes, details.outcome)) throw new Error('Invalid visit outcome.');
+      // Leave existing data intact, including contacts, expenses and any untouched fields.
+      for (const field of ['outcome', 'discussionSummary', 'nextActionText', 'nextActionDate', 'nextVisitDate'] as const) {
+        const value = details[field]?.trim();
+        if (value) body[field] = value;
+      }
+    }
+    return request(`/api/admin/visits/${visitId}${action === 'complete' ? '/check-out' : ''}`, token, {
+      method: action === 'complete' ? 'POST' : 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  },
+
   async getVisitById(token: string, visitId: number): Promise<CommonVisitRow> {
     const data = await request(`/api/common/visits/${visitId}`, token);
     const src = sourceRecord(data) ?? recordOf(data);

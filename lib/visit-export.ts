@@ -1,7 +1,8 @@
 import { csvText } from './csv.ts';
 import { getApiErrorMessage } from './api-error.ts';
 import type { RecordType } from './reports-api.ts';
-import { hasVisitTime, resolveVisitCity, resolveVisitClient, type CommonVisitRow } from './visits-api.ts';
+import { loadVisitReportRows } from './visit-report.ts';
+import { visitsApi, hasVisitTime, resolveVisitCity, resolveVisitClient, type CommonVisitRow, type CommonVisitsParams } from './visits-api.ts';
 
 export type ReportField = { key: string; label: string };
 type DailyOptions = { date: string; recordType: RecordType; fields?: string[] };
@@ -53,7 +54,7 @@ export const dailyVisits = {
       }
     }));
     if (catalog === undefined || settings === undefined) {
-      return { fields: legacyDailyColumns, saved: null, legacy: true };
+      return { fields: dailyColumns, saved: null, legacy: true };
     }
     if (!Array.isArray(catalog) || catalog.some(field => !field?.label || typeof field.label !== 'string')) {
       throw new Error('The server returned an invalid report column list.');
@@ -91,7 +92,9 @@ export const dailyVisits = {
   async download(token: string, options: DailyOptions) {
     const response = await dailyRequest(token, `custom/download?${dailyQuery(options)}`);
     if (!response.headers.get('content-type')?.includes('text/csv')) throw new Error('The server did not return a CSV file.');
-    return response.blob();
+    const blob = await response.blob();
+    if (!/\r?\n\s*\S/.test(await blob.text())) throw new Error(noVisits);
+    return blob;
   },
 };
 
@@ -106,7 +109,7 @@ export const visitColumns: ReportField[] = [
 ].map(([key, label]) => ({ key, label }));
 
 // Match the original /daily/download column order when the custom API is unavailable.
-const legacyDailyColumns: ReportField[] = [
+export const dailyColumns: ReportField[] = [
   ['reportDate', 'Report Date'], ['employeeId', 'Employee ID'], ['employeeName', 'Employee Name'],
   ['visitId', 'Visit ID'], ['visitType', 'Visit Type'], ['customerId', 'Customer ID'],
   ['customerName', 'Customer Name'], ['city', 'City'], ['district', 'District'], ['state', 'State'],
@@ -115,7 +118,7 @@ const legacyDailyColumns: ReportField[] = [
   ['outcome', 'Outcome'], ['discussionSummary', 'Discussion Summary'], ['nextAction', 'Next Action'],
 ].map(([key, label]) => ({ key, label }));
 
-function visitValues(row: CommonVisitRow, employeeName?: (id: number) => string | undefined): Record<string, unknown> {
+export function visitValues(row: CommonVisitRow, employeeName?: (id: number) => string | undefined): Record<string, unknown> {
   const client = resolveVisitClient(row);
   const city = resolveVisitCity(row);
   const start = [row.actualCheckinAt, row.checkinTime].find(hasVisitTime);
@@ -137,10 +140,32 @@ function visitValues(row: CommonVisitRow, employeeName?: (id: number) => string 
   };
 }
 
+const noVisits = 'No visits match this selection. Try another date or filter.';
+
+export type VisitFilters = Omit<CommonVisitsParams, 'page' | 'size'>;
+
+export function filteredVisitRows(token: string, filters: VisitFilters) {
+  return loadVisitReportRows(page => visitsApi.getCommonVisits(token, {
+    ...filters, page, size: 100,
+  }));
+}
+
+export async function dailyListRows(token: string, { date, recordType }: DailyOptions,
+  employeeName?: (id: number) => string | undefined) {
+  const visitType = {
+    ALL: undefined, RETAIL: 'DEALER_VISIT', INSTITUTION: 'INSTITUTIONAL_VISIT', PROJECT: 'PROJECT_SITE_VISIT',
+  } as const;
+  const visits = await loadVisitReportRows(page => visitsApi.getCommonVisits(token, {
+    from: date, to: date, page, size: 100, visitType: visitType[recordType],
+  }));
+  return visits.map(row => ({ ...visitValues(row, employeeName), reportDate: date }));
+}
+
 export function reportCsv(rows: Record<string, unknown>[], keys: string[], fields: ReportField[]) {
   validateSelection(keys);
   const labels = new Map(fields.map(field => [field.key, field.label]));
   if (keys.some(key => !labels.has(key))) throw new Error('Unknown visit report column.');
+  if (!rows.length) throw new Error(noVisits);
   return csvText(keys.map(key => labels.get(key)), rows.map(row => keys.map(key => row[key])));
 }
 

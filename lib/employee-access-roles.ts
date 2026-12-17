@@ -51,3 +51,18 @@ export async function fetchFieldOfficerRoles(baseUrl: string, token: string, sig
   }
   return [...new Map(items.map(role => [role.employeeRole, role])).values()];
 }
+
+// Position in the array is the bit mask of the selected sales segments.
+export const salesSegments = ['Retail', 'Institutional', 'Project'] as const;
+const segmentRoles = ['', 'RETAIL_FE', 'EMPANELMENT_FE', 'RETAIL_EMPANELMENT_FE',
+  'PROJECT_FE', 'RETAIL_PROJECT_FE', 'INSTITUTION_PROJECT_FE', 'DUAL_FE'];
+
+export function segmentsForRole(role: string) {
+  const mask = Math.max(0, segmentRoles.indexOf(role));
+  return salesSegments.filter((_, index) => mask & (1 << index));
+}
+
+export function roleForSegments(selected: readonly (typeof salesSegments)[number][]) {
+  return segmentRoles[salesSegments.reduce((mask, segment, index) =>
+    selected.includes(segment) ? mask | (1 << index) : mask, 0)];
+}

@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "router:gujarat": "sh scripts/gujarat-router.sh",
     "build": "next build",
     "start": "next start",
     "lint": "eslint"

@@ -1,5 +1,7 @@
 "use client";
 
+import { format as calendarDate } from 'date-fns';
+import { indiaCalendarToday } from '@/lib/visit-time';
 import { useState, useEffect, useCallback, use } from 'react';
 import { useRouter, usePathname, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/components/auth-provider';
@@ -327,28 +329,24 @@ export default function SalesExecutivePage({ params }: { params: Promise<{ id: s
     const fetchVisits = async () => {
       setVisitsLoading(true);
       setVisitsError(null);
-      const now = new Date();
-      let startDate = now.toISOString().split('T')[0];
-      let endDate = startDate;
-      if (visitFilter === 'today') {
-        startDate = now.toISOString().split('T')[0];
-        endDate = startDate;
-      } else if (visitFilter === 'yesterday') {
-        const d = new Date(now); d.setDate(d.getDate() - 1);
-        startDate = d.toISOString().split('T')[0]; endDate = startDate;
+      const now = indiaCalendarToday();
+      const start = new Date(now);
+      const end = new Date(now);
+      if (visitFilter === 'yesterday') {
+        start.setDate(now.getDate() - 1);
+        end.setTime(start.getTime());
       } else if (visitFilter === 'last-2-days') {
-        const d = new Date(now); d.setDate(d.getDate() - 2);
-        startDate = d.toISOString().split('T')[0]; endDate = now.toISOString().split('T')[0];
+        start.setDate(now.getDate() - 2);
       } else if (visitFilter === 'this-week') {
-        const s = new Date(now); s.setDate(now.getDate() - now.getDay());
-        startDate = s.toISOString().split('T')[0]; endDate = now.toISOString().split('T')[0];
+        start.setDate(now.getDate() - now.getDay());
       } else if (visitFilter === 'this-month') {
-        startDate = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0];
-        endDate = now.toISOString().split('T')[0];
+        start.setDate(1);
       } else if (visitFilter === 'last-month') {
-        startDate = new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString().split('T')[0];
-        endDate = new Date(now.getFullYear(), now.getMonth(), 0).toISOString().split('T')[0];
+        start.setMonth(now.getMonth() - 1, 1);
+        end.setDate(0);
       }
+      const startDate = calendarDate(start, 'yyyy-MM-dd');
+      const endDate = calendarDate(end, 'yyyy-MM-dd');
       try {
         const page = await visitsApi.getCommonVisits(token, {
           page: visitPage - 1,

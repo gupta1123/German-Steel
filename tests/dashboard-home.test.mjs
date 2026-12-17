@@ -49,3 +49,11 @@ test('missing home, mismatched employee and denied profile are distinct', async 
   await assert.rejects(dashboardApi.getEmployeeHome('test', 42), /does not match/);
   await assert.rejects(dashboardApi.getEmployeeHome('test', 42), { status: 403 });
 });
+
+test('employee trail keeps visit context and event times for map popups', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ points: [
+    { type: 'CHECKOUT', visitId: 12, customerName: 'Dealer', latitude: 23, longitude: 72, timestamp: '2026-12-03T10:05:00+05:30' }
+  ] }));
+  const [point] = await dashboardApi.getLocationHistory('test', 42, '2026-12-01', '2026-12-17');
+  assert.deepEqual([point.visitId, point.customerName, point.provider, point.capturedAt], [12, 'Dealer', 'CHECKOUT', '2026-12-03T10:05:00+05:30']);
+});

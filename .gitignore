@@ -9,3 +9,6 @@ docs/.qa-*/
 
 # Local Netlify folder
 .netlify
+
+# Local routing engine and OpenStreetMap road tiles
+/.local-routing/

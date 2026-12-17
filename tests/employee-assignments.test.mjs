@@ -52,3 +52,44 @@ test('sales regions use paged IDs, retain existing regions, and support clearing
   await teamsApi.updateEmployeeRegions('token', employee.id, []);
   assert.deepEqual(updates, [{ regionIds: [12, 20] }, { regionIds: [] }]);
 });
+
+test('sales segment checkboxes round-trip all combinations, independent of click order', async () => {
+  const { roleForSegments, segmentsForRole } = await import('../lib/employee-access-roles.ts');
+  const cases = {
+    RETAIL_FE: ['Retail'], EMPANELMENT_FE: ['Institutional'], PROJECT_FE: ['Project'],
+    RETAIL_EMPANELMENT_FE: ['Retail', 'Institutional'], RETAIL_PROJECT_FE: ['Retail', 'Project'],
+    INSTITUTION_PROJECT_FE: ['Institutional', 'Project'], DUAL_FE: ['Retail', 'Institutional', 'Project'],
+  };
+  for (const [role, selected] of Object.entries(cases)) {
+    assert.deepEqual(segmentsForRole(role), selected);
+    assert.equal(roleForSegments([...selected].reverse()), role);
+  }
+  assert.equal(roleForSegments([]), '');
+  assert.deepEqual(segmentsForRole('MANAGER'), []);
+});
+
+test('profile updates, sales roles and district replacements use separate employee calls', async t => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(init.headers.Authorization, 'Bearer token');
+    if (init.body) assert.equal(init.headers['Content-Type'], 'application/json');
+    calls.push([init.method ?? 'GET', new URL(url).pathname, init.body && JSON.parse(init.body)]);
+    return Response.json(url.endsWith('/districts') ? [{ id: 1, name: 'Ahmedabad' }] : { id: 66 });
+  });
+  const path = '/api/common/employees/66';
+  await teamsApi.updateEmployeeProfile('token', 66, { city: 'Ahmedabad' });
+  await teamsApi.updateEmployeeProfile('token', 66, { role: 'DUAL_FE' });
+  const assigned = await teamsApi.getEmployeeDistricts('token', 66);
+  await teamsApi.updateEmployeeDistricts('token', 66, [...assigned, 2]);
+  await teamsApi.updateEmployeeDistricts('token', 66, []);
+  assert.deepEqual(calls, [
+    ['PUT', path, { city: 'Ahmedabad' }], ['PUT', path, { role: 'DUAL_FE' }],
+    ['GET', path + '/districts', undefined], ['PUT', path + '/districts', { districtIds: [1, 2] }],
+    ['PUT', path + '/districts', { districtIds: [] }],
+  ]);
+});
+
+test('unreadable district assignments cannot be mistaken for an empty selection', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json([{ name: 'Incomplete data' }]));
+  await assert.rejects(teamsApi.getEmployeeDistricts('token', 66), /Invalid assigned district/);
+});

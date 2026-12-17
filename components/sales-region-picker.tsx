@@ -41,8 +41,8 @@ export function SalesRegionPicker({ token, regions, selected, onChange, onLoad, 
   const label = (region: TeamRegion) => `${region.name} · ${region.code || '#' + region.id}`;
 
   return <section aria-label="Sales regions" className="space-y-2 rounded-lg border bg-muted/20 p-4">
-    <h4 className="text-sm font-medium">Assign sales regions</h4>
-    <p className="text-xs text-muted-foreground">Keep each region the employee should cover. Remove all selections to clear assignments.</p>
+    <h4 className="text-sm font-medium">Working area · Sales regions</h4>
+    <p className="text-xs text-muted-foreground">Select all regions the employee should cover. Removing all clears personal regions. Team regions still apply.</p>
     {selected.length > 0 && <div className="flex flex-wrap gap-2">
       {selected.map(id => {
         const region = byId.get(id);

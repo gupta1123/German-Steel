@@ -1,5 +1,6 @@
 'use client';
 
+import { indiaDayKey } from '@/lib/visit-time';
 import { RecordFileManager } from '@/components/record-file-manager';
 import { adminRemovalPaths } from '@/lib/admin-removals-api';
 import { AdminRemovalAction, useAdminRemovalAccess } from '@/components/admin-removal-action';
@@ -42,11 +43,11 @@ export const VISIT_PURPOSES = [
 const titleCase = (value: string | null | undefined) => value ? value.replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase()).replace(/\bNc\b/g, 'NC') : '—';
 
 export const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-export const dayKey = (value: string | null | undefined) => (value || '').slice(0, 10);
+export const dayKey = indiaDayKey;
 export const shortTime = (value: string | null | undefined) => (value || '').slice(0, 5);
 export const formatDay = (value: string | null | undefined) => {
   if (!value) return '—';
-  const date = new Date(value.length === 10 ? `${value}T00:00:00` : value);
+  const date = new Date(`${dayKey(value)}T00:00:00`);
   return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('en-IN', { dateStyle: 'medium' });
 };
 /** "919876543210" → "+91 98765 43210"; 10-digit numbers get +91; anything else is shown with a leading +. */
@@ -60,7 +61,7 @@ export const formatPhone = (raw?: string | number | null): string | null => {
 export const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase() || '?';
 export const dateParts = (value: string | null | undefined) => {
   if (!value) return null;
-  const date = new Date(value.length === 10 ? `${value}T00:00:00` : value);
+  const date = new Date(`${dayKey(value)}T00:00:00`);
   if (Number.isNaN(date.getTime())) return null;
   return { day: date.toLocaleDateString('en-IN', { day: '2-digit' }), month: date.toLocaleDateString('en-IN', { month: 'short' }), weekday: date.toLocaleDateString('en-IN', { weekday: 'short' }) };
 };

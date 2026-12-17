@@ -95,3 +95,56 @@ test('overlapping points group without mutating GPS or losing records', () => {
   assert.deepEqual(points, original);
   assert.deepEqual(groupNearbyPoints([{ x: 0, y: 0 }, { x: 60, y: 0 }, { x: 30, y: 0 }]).map(group => group.length), [3]);
 });
+
+test('visit map excludes GPS samples and uses one real fix per visit within the IST period', async () => {
+  const { visitLocationMarkers } = await import('../lib/employee-locations.ts');
+  const base = { employeeId: 3, latitude: 23, longitude: 72, capturedAt: '2026-12-01T18:30:00Z', customerName: 'Dealer' };
+  const points = [
+    { ...base, id: 1, provider: 'LOCATION' },
+    { ...base, id: 2, visitId: 5, provider: 'CHECKOUT', longitude: 73 },
+    { ...base, id: 3, visitId: 5, provider: 'CHECKIN' },
+    { ...base, id: 4, visitId: 6, provider: 'CHECKIN', latitude: 99 },
+    { ...base, id: 5, visitId: 6, provider: 'CHECKOUT', longitude: 74 },
+    { ...base, id: 6, visitId: 7, provider: 'CHECKIN', capturedAt: '2026-12-01T18:29:00Z' },
+    { ...base, id: 7, visitId: 8, provider: 'CHECKIN' },
+  ];
+  const { markers } = visitLocationMarkers(points, '2026-12-02', '2026-12-02');
+  assert.deepEqual(markers.map(m => [m.visitId, m.lng, m.subtitle]), [[5,72,'Check-in'],[6,74,'Check-out'],[8,72,'Check-in']]);
+  assert.ok(markers.every(m => m.type === 'visit' && m.name === 'Dealer'));
+});
+
+test('dense monthly points keep real anchors and never merge a whole chain', async () => {
+  const { clusterLocations } = await import('../lib/employee-locations.ts');
+  const points = Array.from({ length: 734 }, (_, i) => ({ x: i % 300, y: 0 }));
+  const groups = clusterLocations(points);
+  assert.equal(groups.length, 6);
+  assert.equal(new Set(groups.flat()).size, points.length);
+  assert.ok(groups.every(([anchor, ...others]) => others.every(p => p.x - anchor.x < 50)));
+});
+
+test('employee map keeps latest GPS and home across visit days without counting them as visits', async () => {
+  const { employeeMapPoints, employeeHomeMarker } = await import('../lib/employee-locations.ts');
+  const gps = { id: 5, employeeId: 5, type: 'live', lat: 23, lng: 72, updatedAt: locationTimestamp('2026-12-17') };
+  const home = employeeHomeMarker({ id: 5, name: 'Officer', houseLatitude: 23, houseLongitude: 72 });
+  const visit = { ...gps, type: 'visit', id: 'v1', updatedAt: locationTimestamp('2026-12-01') };
+  assert.deepEqual(employeeMapPoints(5, gps, home, [visit], '2026-12-01'), { pins: [gps, home, visit], visitCount: 1 });
+  assert.deepEqual(employeeMapPoints(5, gps, home, [visit], '2026-12-02'), { pins: [gps, home], visitCount: 0 });
+  assert.deepEqual(employeeMapPoints(6, gps, home, [visit], 'all'), { pins: [], visitCount: 0 });
+});
+
+test('journey uses chronological GPS samples for one employee and separates IST days', async () => {
+  const { journeyDays } = await import('../lib/employee-locations.ts');
+  const fix = { employeeId: 2, provider: 'LOCATION', latitude: 23, longitude: 72 };
+  const rows = ['18:40','18:20','18:30','18:50'].map((time, id) => ({
+    ...fix, id, longitude: 72 + id / 100, capturedAt: `2026-12-02T${time}:00Z`
+  }));
+  const days = journeyDays([...rows, rows[0],
+    { ...rows[0], id: 5, employeeId: 3 },
+    { ...rows[0], id: 6, provider: 'CHECKIN', visitId: 9 },
+    { ...rows[0], id: 7, latitude: 100 },
+    { ...rows[0], id: 8, capturedAt: '2026-11-01T10:00:00Z' },
+  ], 2, '2026-12-01', '2026-12-17');
+  assert.deepEqual([...days.keys()], ['2026-12-02', '2026-12-03']);
+  assert.deepEqual(days.get('2026-12-03').map(p => p.lng), [72.02,72,72.03]);
+  assert.equal(days.get('2026-12-02').length, 1);
+});

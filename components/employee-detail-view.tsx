@@ -1,5 +1,6 @@
 "use client";
 
+import { formatVisitTime } from '@/lib/visit-time';
 import { EmployeePhotoAvatar } from "@/components/employee-profile-photo";
 import { initials } from "@/components/detail-ui";
 
@@ -23,6 +24,8 @@ import {
   User,
   Wallet,
 } from "lucide-react";
+import { useAuth } from "@/components/auth-provider";
+import { canManageEmployeeAssignments } from "@/lib/auth";
 import { EmployeeManagedTeams } from "@/components/employee-managed-teams";
 import { DetailHero, EmptyState, KpiCell, Pill, Section, formatDay, formatPhone, type Tone } from "@/components/detail-ui";
 import { Button } from "@/components/ui/button";
@@ -32,7 +35,7 @@ import { getEmployeeFullRoleLabel } from "@/lib/employee-role";
 import { resolveVisitClient, type CommonVisitRow } from "@/lib/visits-api";
 import type { ExpenseRow } from "@/lib/expenses-api";
 import type { TeamEmployee } from "@/lib/teams-api";
-import { cn, formatDateToUserFriendly, formatTimeTo12Hour } from "@/lib/utils";
+import { cn, formatDateToUserFriendly } from "@/lib/utils";
 
 export interface EmployeeDetailViewProps {
   employee: TeamEmployee;
@@ -95,6 +98,7 @@ function PropertyGroup({ icon: Icon, title, children }: { icon: typeof User; tit
 }
 
 export function EmployeeDetailView({ employee, managerName, teamName, regionNames, recentVisits, visitsTotal, visitsLoading, attSummary, attLoading, monthExpenses, expLoading, onBack, teamsPanel }: EmployeeDetailViewProps) {
+  const { userRole, currentUser } = useAuth();
   const fullName = `${employee.firstName} ${employee.lastName}`.trim() || `Employee #${employee.id}`;
   const payload = employee.updatePayload;
   const statusLabel = employee.status || (employee.active ? "Active" : "Inactive");
@@ -128,7 +132,7 @@ export function EmployeeDetailView({ employee, managerName, teamName, regionName
         ]}
         actions={<>
           <Button variant="outline" size="sm" className="h-8" asChild><Link href={`/dashboard/employee/${employee.id}`}>Full activity<ArrowRight className="ml-1.5 h-3.5 w-3.5" /></Link></Button>
-          <Button size="sm" className="h-8" asChild><Link href={`/dashboard/employees/${employee.id}/edit`}><Pencil className="mr-1.5 h-3.5 w-3.5" />Edit</Link></Button>
+          {canManageEmployeeAssignments(userRole, currentUser) && <Button size="sm" className="h-8" asChild><Link href={`/dashboard/employees/${employee.id}/edit`}><Pencil className="mr-1.5 h-3.5 w-3.5" />Edit</Link></Button>}
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button variant="outline" size="icon" className="h-8 w-8" aria-label="More actions"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-52">
@@ -171,7 +175,7 @@ export function EmployeeDetailView({ employee, managerName, teamName, regionName
                         <Link href={`/dashboard/visits/${v.id}`} className="group grid grid-cols-[72px_minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-2 transition-colors hover:bg-muted/40 sm:grid-cols-[72px_minmax(0,1fr)_104px_16px]">
                           <div className="leading-tight">
                             <p className="text-sm font-medium tabular-nums">{v.scheduledVisitDate ? formatDay(v.scheduledVisitDate).replace(/ \d{4}$/, "") : "—"}</p>
-                            <p className="text-[11px] text-muted-foreground">{hasTime(v.checkinTime) ? formatTimeTo12Hour(String(v.checkinTime)) : "—"}</p>
+                            <p className="text-[11px] text-muted-foreground">{formatVisitTime(v.actualCheckinAt || v.checkinTime)}</p>
                           </div>
                           <div className="min-w-0 leading-tight">
                             <p className="truncate text-sm font-medium" title={client.name}>{client.name}</p>

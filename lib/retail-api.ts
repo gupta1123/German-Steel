@@ -2,7 +2,7 @@ import { getApiErrorMessage } from './api-error.ts';
 import { toTitleCase } from './utils.ts';
 import { getDateOfBirthError } from './contact-validation.ts';
 
-export const RETAIL_API_BASE_URL = 'http://ec2-18-211-58-135.compute-1.amazonaws.com:8081';
+export const RETAIL_API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://ec2-18-211-58-135.compute-1.amazonaws.com:8081';
 
 export interface ApiPage<T> {
   content: T[];

@@ -306,6 +306,28 @@ const normalizeTeam = (value: unknown): CrmTeam | null => {
   };
 
 export const teamsApi = {
+  async getEmployeeDistricts(token: string, employeeId: number): Promise<number[]> {
+    const rows = await request(`/api/common/employees/${employeeId}/districts`, token);
+    if (!Array.isArray(rows)) throw new Error('Unable to read assigned districts.');
+    return [...new Set(rows.map(row => {
+      const id = numberOf(recordOf(row)?.id);
+      if (!id || !Number.isSafeInteger(id)) throw new Error('Invalid assigned district.');
+      return id;
+    }))];
+  },
+
+  async updateEmployeeDistricts(token: string, employeeId: number, districtIds: number[]) {
+    await request(`/api/common/employees/${employeeId}/districts`, token, {
+      method: 'PUT', body: JSON.stringify({ districtIds }),
+    });
+  },
+
+  async updateEmployeeProfile(token: string, employeeId: number, changes: EmployeeUpdatePayload) {
+    await request(`/api/common/employees/${employeeId}`, token, {
+      method: 'PUT', body: JSON.stringify(changes),
+    });
+  },
+
   async getRegions(token: string): Promise<TeamRegion[]> {
     const values = await fetchAllPages(
       (page) => `/api/common/regions?page=${page}&size=50`,

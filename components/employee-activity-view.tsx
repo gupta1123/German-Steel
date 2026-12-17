@@ -1,5 +1,6 @@
 "use client";
 
+import { formatVisitTime } from '@/lib/visit-time';
 import { EmployeePhotoAvatar } from "@/components/employee-profile-photo";
 import { initials } from "@/components/detail-ui";
 
@@ -76,15 +77,7 @@ const inr = (n: number | null | undefined, digits = 0) => (n == null || !Number.
 const toInputDate = (d?: Date) => (d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : "");
 const fromInputDate = (v: string) => (v ? new Date(`${v}T00:00:00`) : undefined);
 const shortDay = (v?: string | null) => (v ? formatDay(v).replace(/ \d{4}$/, "") : "—");
-const timeOf = (v?: string | null) => {
-  if (!v) return null;
-  const d = new Date(v);
-  if (!Number.isNaN(d.getTime()) && v.includes("T")) return d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
-  const m = /^(\d{1,2}):(\d{2})/.exec(v);
-  if (!m) return null;
-  const h = Number(m[1]);
-  return `${((h + 11) % 12) + 1}:${m[2]} ${h >= 12 ? "PM" : "AM"}`;
-};
+const timeOf = (v?: string | null) => v ? formatVisitTime(v) : null;
 const stamp = (v?: string | null) => {
   if (!v) return "—";
   const d = new Date(v);

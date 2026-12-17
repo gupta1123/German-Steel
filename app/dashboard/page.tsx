@@ -30,7 +30,9 @@ import { DateRangeError, isDateRangeInvalid } from "@/components/date-range-erro
 import { isAdminEmployee, isAdminEmployeeRole, getEmployeeRoleLabel } from "@/lib/employee-role";
 import {
   latestLocationMarkers,
-  trackingLocationMarkers,
+  locationDay,
+  visitLocationMarkers,
+  journeyDays,
   employeeHomeMarker,
   type LocationMarker,
 } from "@/lib/employee-locations";
@@ -169,7 +171,7 @@ export default function DashboardPage() {
   const [employeeIdsByState, setEmployeeIdsByState] = useState<Map<string, Set<number>>>(new Map());
   const [kpis, setKpis] = useState({ totalVisits: 0, activeEmployees: 0, liveLocations: 0 });
   const [countsByEmployee, setCountsByEmployee] = useState<Map<number, number>>(new Map());
-  const [markers, setMarkers] = useState<MapMarker[]>([]);
+  const [latestFixes, setMarkers] = useState<MapMarker[]>([]);
   const [homeMarkers, setHomeMarkers] = useState<Map<number, MapMarker>>(new Map());
   const [homeStatus, setHomeStatus] = useState<'loading' | 'error' | 'ready'>('ready');
   const [directoryRefresh, setDirectoryRefresh] = useState(0);
@@ -183,7 +185,10 @@ export default function DashboardPage() {
   const [journeyRetry, setJourneyRetry] = useState(0);
   const [mapResetKey, setMapResetKey] = useState(0);
   const journeyRequest = useRef(0);
-  const [selectedEmployeeMarkers, setSelectedEmployeeMarkers] = useState<MapMarker[]>([]);
+  const [employeeHistory, setEmployeeHistory] = useState<{
+    visits: MapMarker[];
+    days: Map<string, MapMarker[]>;
+  } | null>(null);
   const [isManager, setIsManager] = useState(false);
   const [isRoleDetermined, setIsRoleDetermined] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
@@ -225,7 +230,7 @@ export default function DashboardPage() {
           setSelectedState(null);
           setSelectedEmployee(null);
           setHighlightedEmployee(null);
-          setSelectedEmployeeMarkers([]);
+          setEmployeeHistory(null);
           setMapCenter(DEFAULT_MAP_CENTER);
           setMapZoom(DEFAULT_MAP_ZOOM);
         }
@@ -507,7 +512,14 @@ export default function DashboardPage() {
     void run();
   }, [dateRange.start, dateRange.end, employees, isRoleDetermined, hasHydratedDateFilter, token]);
 
-  // Last-known GPS is independent of the date filter, which applies to visits only.
+  const journeyStart = format(dateRange.start, 'yyyy-MM-dd');
+  const journeyEnd = format(dateRange.end, 'yyyy-MM-dd');
+  const markers = useMemo(() => latestFixes.filter(marker => {
+    const day = locationDay(marker.updatedAt);
+    return day >= journeyStart && day <= journeyEnd;
+  }), [latestFixes, journeyStart, journeyEnd]);
+
+  // The overview returns current fixes even when they predate the period.
   useEffect(() => {
     if (!isRoleDetermined || !token) return;
     let cancelled = false;
@@ -606,7 +618,7 @@ export default function DashboardPage() {
       } else {
         setView("dashboard");
         setHighlightedEmployee(null);
-        setSelectedEmployeeMarkers([]);
+        setEmployeeHistory(null);
         setMapCenter(DEFAULT_MAP_CENTER);
         setMapZoom(DEFAULT_MAP_ZOOM);
       }
@@ -617,7 +629,7 @@ export default function DashboardPage() {
       setView("dashboard");
       setSelectedState(null);
       setHighlightedEmployee(null);
-      setSelectedEmployeeMarkers([]);
+      setEmployeeHistory(null);
       setMapCenter(DEFAULT_MAP_CENTER);
       setMapZoom(DEFAULT_MAP_ZOOM);
       return;
@@ -723,7 +735,7 @@ export default function DashboardPage() {
   const handleEmployeeSelect = useCallback((employee: ExtendedEmployee) => {
     if (highlightedEmployee?.id === employee.id) return;
     journeyRequest.current += 1;
-    setSelectedEmployeeMarkers([]);
+    setEmployeeHistory(null);
     setJourneyError(null);
     setHighlightedEmployee(employee);
   }, [highlightedEmployee?.id]);
@@ -731,7 +743,7 @@ export default function DashboardPage() {
   const resetLocationView = useCallback(() => {
     journeyRequest.current += 1;
     setHighlightedEmployee(null);
-    setSelectedEmployeeMarkers([]);
+    setEmployeeHistory(null);
     setJourneyError(null);
     setJourneyLoading(false);
     setMapResetKey(value => value + 1);
@@ -763,12 +775,10 @@ export default function DashboardPage() {
     return () => controller.abort();
   }, [token, selectedLocationEmployee, selectedLocationName, hasHome, employees, journeyRetry]);
 
-  const journeyStart = format(dateRange.start, 'yyyy-MM-dd');
-  const journeyEnd = format(dateRange.end, 'yyyy-MM-dd');
   useEffect(() => {
     const request = ++journeyRequest.current;
     let cancelled = false;
-    setSelectedEmployeeMarkers([]);
+    setEmployeeHistory(null);
     setJourneySummary({ total: 0, unmapped: 0 });
     setJourneyError(null);
     if (selectedLocationEmployee == null || !hasHydratedDateFilter || customDateRangeInvalid || !token) {
@@ -785,8 +795,11 @@ export default function DashboardPage() {
           journeyEnd,
         );
         if (cancelled || request !== journeyRequest.current) return;
-        const result = trackingLocationMarkers(history);
-        setSelectedEmployeeMarkers(result.markers);
+        const result = visitLocationMarkers(history, journeyStart, journeyEnd);
+        setEmployeeHistory({
+          visits: result.markers,
+          days: journeyDays(history, selectedLocationEmployee, journeyStart, journeyEnd),
+        });
         setJourneySummary({
           total: result.total,
           unmapped: result.unmapped,
@@ -794,8 +807,8 @@ export default function DashboardPage() {
         setJourneyError(null);
       } catch (error) {
         if (cancelled || request !== journeyRequest.current) return;
-        console.error('Could not load employee movement history:', error);
-        setJourneyError('Movement history could not be loaded.');
+        console.error('Could not load visit locations:', error);
+        setJourneyError('Employee location history could not be loaded.');
       } finally {
         if (!cancelled && request === journeyRequest.current) setJourneyLoading(false);
       }
@@ -1015,10 +1028,12 @@ export default function DashboardPage() {
               states={states}
               onStateSelect={handleStateSelect}
               markers={markers}
+              latestLocation={latestFixes.find(pin => pin.employeeId === selectedLocationEmployee)}
               homeMarkers={homeMarkers}
               homeStatus={homeStatus}
               highlightedEmployee={highlightedEmployee}
-              selectedEmployeeMarkers={selectedEmployeeMarkers}
+              selectedEmployeeMarkers={employeeHistory?.visits ?? []}
+              gpsDays={employeeHistory?.days}
               onResetView={resetLocationView}
               mapCenter={mapCenter}
               mapZoom={mapZoom}
@@ -1033,6 +1048,7 @@ export default function DashboardPage() {
               locationsSyncedAt={locationsSyncedAt}
               onRefreshLocations={() => {
                 setLocationRefresh(value => value + 1);
+                setJourneyRetry(value => value + 1);
                 setDirectoryRefresh(value => value + 1);
               }}
               journeyLoading={journeyLoading}
